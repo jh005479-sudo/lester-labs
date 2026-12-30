@@ -53,11 +53,17 @@
   },
   "overrides": {
     "adm-zip": "0.6.1",
-    "brace-expansion": "2.1.7",
-    "glob": "14.0.4",
+    "glob": "14.0.9",
     "serialize-javascript": "7.1.4",
     "undici": "6.29.1",
     "js-yaml": "4.3.2",
-    "zod": "4.6.7"
+    "zod": "4.6.7",
+    "minimatch@11": "11.0.22",
+    "@isaacs/nonrecursive-glob-match": "1.1.10",
+    "brace-expansion@2": "2.1.7",
+    "brace-expansion@5": "5.1.6",
+    "balanced-match@4": "4.0.4",
+    "semver": "7.8.6",
+    "ws": "8.23.4"
   }
 }
