@@ -85,6 +85,7 @@ function writeBuildIdentity(root, sourceCommit) {
     writeFixtureFile(root, `${prefix}/app-path-routes-manifest.json`, routeMap)
     writeFixtureFile(root, `${prefix}/server/app-paths-manifest.json`, routeMap)
     writeFixtureFile(root, `${prefix}/prerender-manifest.json`, previewManifest)
+    writeFixtureFile(root, `${prefix}/server/preview-props.json`, canonicalJson(deriveDisabledPreviewModeProperties(sourceCommit)))
   }
 }
 
@@ -775,6 +776,7 @@ describe('frontend release artifact attestation', () => {
         writeFixtureFile(fixture.root, `${prefix}/app-path-routes-manifest.json`, unorderedRouteMap)
         writeFixtureFile(fixture.root, `${prefix}/server/app-paths-manifest.json`, unorderedRouteMap)
         writeFixtureFile(fixture.root, `${prefix}/prerender-manifest.json`, randomPreview)
+        writeFixtureFile(fixture.root, `${prefix}/server/preview-props.json`, JSON.stringify(JSON.parse(randomPreview).preview))
       }
       normalizeFrontendBuild(fixture.buildDirectory, fixture.sourceCommit)
       assert.equal(
@@ -786,6 +788,45 @@ describe('frontend release artifact attestation', () => {
         deriveDisabledPreviewModeProperties(fixture.sourceCommit),
       )
       assert.ok(createFrontendArtifactInventory(fixture))
+    } finally {
+      rmSync(fixture.root, { recursive: true, force: true })
+    }
+  })
+
+  it('rejects inconsistent preview files before rewriting any generated file', () => {
+    const fixture = makeFixture()
+    try {
+      const routeMap = '{"/z":"app/z.js","/a":"app/a.js"}'
+      writeFixtureFile(fixture.root, '.next/app-path-routes-manifest.json', routeMap)
+      writeFixtureFile(fixture.root, '.next/standalone/.next/app-path-routes-manifest.json', routeMap)
+      const changed = { ...deriveDisabledPreviewModeProperties(fixture.sourceCommit), previewModeId: 'a'.repeat(32) }
+      const check = () => normalizeFrontendBuild(fixture.buildDirectory, fixture.sourceCommit)
+      writeFixtureFile(fixture.root, '.next/server/preview-props.json', canonicalJson(changed))
+      assert.throws(check, /preview properties disagree/)
+      writeFixtureFile(fixture.root, '.next/standalone/.next/server/preview-props.json', canonicalJson(changed))
+      assert.throws(check, /preview properties disagree/)
+      assert.equal(readFileSync(join(fixture.buildDirectory, 'app-path-routes-manifest.json'), 'utf8'), routeMap)
+    } finally {
+      rmSync(fixture.root, { recursive: true, force: true })
+    }
+  })
+
+  it('rechecks the standalone preview file schema, canonical bytes and commit at inventory time', () => {
+    const fixture = makeFixture()
+    try {
+      const path = '.next/standalone/.next/server/preview-props.json'
+      const props = deriveDisabledPreviewModeProperties(fixture.sourceCommit)
+      const inventory = () => createFrontendArtifactInventory(fixture)
+      writeFixtureFile(fixture.root, path, canonicalJson({ ...props, unexpected: true }))
+      assert.throws(inventory, /exactly the reviewed fields/)
+      writeFixtureFile(fixture.root, path, canonicalJson({ ...props, previewModeId: ['a'.repeat(32)] }))
+      assert.throws(inventory, /malformed/)
+      writeFixtureFile(fixture.root, path, canonicalJson(props) + ' ')
+      assert.throws(inventory, /canonical byte form/)
+      writeFixtureFile(fixture.root, path, canonicalJson(deriveDisabledPreviewModeProperties('f'.repeat(40))))
+      assert.throws(inventory, /not bound to the reviewed source commit/)
+      rmSync(join(fixture.root, path))
+      assert.throws(inventory, /ENOENT/)
     } finally {
       rmSync(fixture.root, { recursive: true, force: true })
     }

@@ -28,7 +28,10 @@ Next.js also generates random preview/draft-mode properties even though this
 application exposes no preview or draft feature. The release rejects preview and
 draft API tokens in executable source, replaces only those three inactive values
 with commit-derived non-secret values, and canonicalizes the key order of the two
-generated route-map manifests. It requires exact root/standalone agreement before
+generated route-map manifests. Next.js 16.4.6 duplicates those fields in
+`prerender-manifest.json` and `server/preview-props.json`. The verifier checks
+both files in both the build and standalone directories for identical original
+properties before rewriting any file. It requires exact root/standalone agreement before
 and after normalization and revalidates the generated schemas and canonical
 bytes during inventory creation. Any future preview or draft feature requires a
 new threat model with secret runtime keys and removal of this disabled-feature

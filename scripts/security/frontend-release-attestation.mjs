@@ -77,6 +77,7 @@ const NORMALIZED_BUILD_MANIFEST_PATHS = Object.freeze([
   "app-path-routes-manifest.json",
   "prerender-manifest.json",
   "server/app-paths-manifest.json",
+  "server/preview-props.json",
 ]);
 export const REVIEWED_FRONTEND_BUILDER_IMAGE =
   "docker.io/library/node:24.18.0-bookworm@sha256:4e9cb555d708e0829c9d93e5eeae9dfab0617b832ca436a690680e0fca735ef5";
@@ -503,14 +504,9 @@ export function deriveDisabledPreviewModeProperties(sourceCommit) {
   };
 }
 
-function validatePreviewManifest(manifest, path, { requireDeterministic, sourceCommit }) {
+function validatePreviewProperties(properties, path, { requireDeterministic, sourceCommit }) {
   assertExactKeys(
-    manifest,
-    ["version", "routes", "dynamicRoutes", "notFoundRoutes", "preview"],
-    `Prerender manifest ${path}`,
-  );
-  assertExactKeys(
-    manifest.preview,
+    properties,
     ["previewModeId", "previewModeSigningKey", "previewModeEncryptionKey"],
     `Prerender preview properties ${path}`,
   );
@@ -520,13 +516,13 @@ function validatePreviewManifest(manifest, path, { requireDeterministic, sourceC
     previewModeEncryptionKey: /^[0-9a-f]{64}$/u,
   };
   for (const [name, pattern] of Object.entries(shapes)) {
-    if (!pattern.test(manifest.preview[name] ?? "")) {
+    if (typeof properties[name] !== "string" || !pattern.test(properties[name])) {
       throw new Error(`Prerender preview property ${name} is malformed in ${path}.`);
     }
   }
   if (
     requireDeterministic &&
-    canonicalJson(manifest.preview) !== canonicalJson(deriveDisabledPreviewModeProperties(sourceCommit))
+    canonicalJson(properties) !== canonicalJson(deriveDisabledPreviewModeProperties(sourceCommit))
   ) throw new Error(`Disabled preview properties are not bound to the reviewed source commit in ${path}.`);
 }
 
@@ -539,67 +535,62 @@ function validateRouteMapManifest(manifest, path) {
   ) throw new Error(`Route-map manifest ${path} must contain only string path mappings.`);
 }
 
-function validateNormalizedBuildManifest(relativePath, manifest, path, options) {
-  if (relativePath === "prerender-manifest.json") {
-    validatePreviewManifest(manifest, path, options);
-  } else {
-    validateRouteMapManifest(manifest, path);
+// Next 16.4 writes the same inactive preview fields to two files in each tree.
+// Validate all four original copies before writing any normalized bytes.
+function readBuildManifests(buildDirectory, sourceCommit, requireDeterministic) {
+  const files = [];
+  let originalPreview;
+  for (const relativePath of NORMALIZED_BUILD_MANIFEST_PATHS) {
+    const paths = [
+      join(buildDirectory, relativePath),
+      join(buildDirectory, "standalone", ".next", relativePath),
+    ];
+    const pair = paths.map((path) => {
+      const { contents, manifest } = readRegularJson(path, "Next.js generated build manifest");
+      if (relativePath === "prerender-manifest.json") {
+        assertExactKeys(
+          manifest,
+          ["version", "routes", "dynamicRoutes", "notFoundRoutes", "preview"],
+          `Prerender manifest ${path}`,
+        );
+      }
+      if (relativePath === "prerender-manifest.json" || relativePath === "server/preview-props.json") {
+        const preview = relativePath === "prerender-manifest.json" ? manifest.preview : manifest;
+        validatePreviewProperties(preview, path, { requireDeterministic, sourceCommit });
+        const bytes = canonicalJson(preview);
+        if (originalPreview !== undefined && bytes !== originalPreview) {
+          throw new Error(`Next.js preview properties disagree across generated manifests: ${relativePath}.`);
+        }
+        originalPreview = bytes;
+      } else {
+        validateRouteMapManifest(manifest, path);
+      }
+      if (requireDeterministic && !contents.equals(Buffer.from(canonicalJson(manifest)))) {
+        throw new Error(`Next.js build manifest is not in canonical byte form: ${path}.`);
+      }
+      return { path, relativePath, manifest };
+    });
+    if (canonicalJson(pair[0].manifest) !== canonicalJson(pair[1].manifest)) {
+      throw new Error(`Next.js root and standalone manifests disagree: ${relativePath}.`);
+    }
+    files.push(...pair);
   }
+  return files;
 }
 
 export function normalizeFrontendBuild(buildDirectory, sourceCommit) {
   assertSourceCommit(sourceCommit, "Frontend build normalization");
-  for (const relativePath of NORMALIZED_BUILD_MANIFEST_PATHS) {
-    const paths = [
-      join(buildDirectory, relativePath),
-      join(buildDirectory, "standalone", ".next", relativePath),
-    ];
-    const parsed = paths.map((path) => {
-      const { manifest } = readRegularJson(path, "Next.js generated build manifest");
-      validateNormalizedBuildManifest(relativePath, manifest, path, {
-        requireDeterministic: false,
-        sourceCommit,
-      });
-      return manifest;
-    });
-    if (canonicalJson(parsed[0]) !== canonicalJson(parsed[1])) {
-      throw new Error(`Next.js root and standalone manifests disagree before normalization: ${relativePath}.`);
-    }
-    if (relativePath === "prerender-manifest.json") {
-      parsed[0].preview = deriveDisabledPreviewModeProperties(sourceCommit);
-      parsed[1].preview = deriveDisabledPreviewModeProperties(sourceCommit);
-    }
-    for (let index = 0; index < paths.length; index += 1) {
-      writeCanonicalJsonThroughDescriptor(
-        paths[index],
-        parsed[index],
-        "Next.js generated build manifest",
-      );
-    }
+  const files = readBuildManifests(buildDirectory, sourceCommit, false);
+  const disabledPreview = deriveDisabledPreviewModeProperties(sourceCommit);
+  for (const { path, relativePath, manifest } of files) {
+    if (relativePath === "prerender-manifest.json") manifest.preview = disabledPreview;
+    const value = relativePath === "server/preview-props.json" ? disabledPreview : manifest;
+    writeCanonicalJsonThroughDescriptor(path, value, "Next.js generated build manifest");
   }
 }
 
 function assertNormalizedFrontendBuild(buildDirectory, sourceCommit) {
-  for (const relativePath of NORMALIZED_BUILD_MANIFEST_PATHS) {
-    const paths = [
-      join(buildDirectory, relativePath),
-      join(buildDirectory, "standalone", ".next", relativePath),
-    ];
-    const parsed = paths.map((path) => {
-      const { contents, manifest } = readRegularJson(path, "Next.js normalized build manifest");
-      validateNormalizedBuildManifest(relativePath, manifest, path, {
-        requireDeterministic: true,
-        sourceCommit,
-      });
-      if (!contents.equals(Buffer.from(canonicalJson(manifest)))) {
-        throw new Error(`Next.js build manifest is not in canonical byte form: ${path}.`);
-      }
-      return manifest;
-    });
-    if (canonicalJson(parsed[0]) !== canonicalJson(parsed[1])) {
-      throw new Error(`Next.js normalized root and standalone manifests disagree: ${relativePath}.`);
-    }
-  }
+  readBuildManifests(buildDirectory, sourceCommit, true);
 }
 
 function readServerReferenceManifest(path, sourceCommit) {
