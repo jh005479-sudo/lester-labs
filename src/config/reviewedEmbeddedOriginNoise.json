@@ -94,6 +94,12 @@
       ]
     },
     {
+      "path": "build/server/chunks/3061.js",
+      "origins": [
+        "https://rpc.lite-node.com"
+      ]
+    },
+    {
       "path": "build/server/chunks/3320.js",
       "origins": [
         "https://bit.ly",
@@ -116,12 +122,6 @@
       "path": "build/server/chunks/5031.js",
       "origins": [
         "https://www.lester-labs.com${q}"
-      ]
-    },
-    {
-      "path": "build/server/chunks/6483.js",
-      "origins": [
-        "https://rpc.lite-node.com"
       ]
     },
     {
@@ -234,6 +234,12 @@
       ]
     },
     {
+      "path": "build/standalone/.next/server/chunks/3061.js",
+      "origins": [
+        "https://rpc.lite-node.com"
+      ]
+    },
+    {
       "path": "build/standalone/.next/server/chunks/3320.js",
       "origins": [
         "https://bit.ly",
@@ -256,12 +262,6 @@
       "path": "build/standalone/.next/server/chunks/5031.js",
       "origins": [
         "https://www.lester-labs.com${q}"
-      ]
-    },
-    {
-      "path": "build/standalone/.next/server/chunks/6483.js",
-      "origins": [
-        "https://rpc.lite-node.com"
       ]
     },
     {
