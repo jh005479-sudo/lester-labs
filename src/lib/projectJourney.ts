@@ -31,8 +31,12 @@ export function safeReturnPath(value: unknown): string {
   return destinations.find(destination => destination === value) ?? '/projects'
 }
 
+export function validLockId(id: unknown): id is string {
+  return typeof id === 'string' && /^(0|[1-9][0-9]{0,77})$/.test(id) && BigInt(id) < 2n ** 256n
+}
+
 export function lockVerificationLink(locker: string, id: string): string {
-  if (!validAddress(locker) || !/^(0|[1-9][0-9]{0,77})$/.test(id) || BigInt(id) >= 2n ** 256n) {
+  if (!validAddress(locker) || !validLockId(id)) {
     throw new Error('This lock link is invalid.')
   }
   return `/locker/verify?chain=4441&contract=${locker.toLowerCase()}&id=${id}`

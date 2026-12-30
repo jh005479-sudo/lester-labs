@@ -4,7 +4,7 @@ import { LockKeyhole, CheckCircle2, ArrowUpRight } from 'lucide-react'
 import { litvm } from '@/config/chains'
 import { AUGUST_TESTNET_LOCKER, LOCKER_DEPOSITS_PAUSED, LIQUIDITY_LOCKER_ADDRESS, LIQUIDITY_LOCKER_RUNTIME_CODE_HASH, LITVM_LEGACY_LIQUIDITY_LOCKERS } from '@/config/contracts'
 import { LIQUIDITY_LOCKER_ABI } from '@/lib/contracts/liquidityLocker'
-import { lockVerificationLink, validAddress } from '@/lib/projectJourney'
+import { validAddress, validLockId } from '@/lib/projectJourney'
 
 export const dynamic = 'force-dynamic'
 export const metadata = { title: 'Verify a liquidity lock | Lester Labs' }
@@ -14,6 +14,8 @@ const targets = [
 ]
 const client = createPublicClient({ chain: litvm, transport: http(litvm.rpcUrls.default.http[0], { timeout: 6_000, retryCount: 0 }) })
 
+class LockVerificationError extends Error {}
+
 export default async function VerifyLockPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const query = await searchParams
   const id = typeof query.id === 'string' ? query.id : ''
@@ -21,29 +23,30 @@ export default async function VerifyLockPage({ searchParams }: { searchParams: P
   const target = targets.find((entry) => entry.address.toLowerCase() === contract.toLowerCase())
   let problem = ''
   let result: { token: `0x${string}`; amount: string; unlock: Date; withdrawer: string; withdrawn: boolean; block: string; timestamp: number } | undefined
-  if (id) {
+  if (Array.isArray(query.id) || Array.isArray(query.contract) || Array.isArray(query.chain)) {
+    problem = 'Choose one chain, locker and lock ID.'
+  } else if (id) {
     try {
-      if (query.chain !== undefined && query.chain !== '4441') throw new Error('Choose LitVM testnet to view this lock.')
-      if (!target) throw new Error('This locker is not in the Lester Labs contract directory.')
-      lockVerificationLink(contract, id)
+      if (query.chain !== undefined && query.chain !== '4441') throw new LockVerificationError('Choose LitVM testnet to view this lock.')
+      if (!target) throw new LockVerificationError('This locker is not in the Lester Labs contract directory.')
+      if (!validLockId(id)) throw new LockVerificationError('This lock link is invalid. Check the ID from the receipt.')
       const block = await client.getBlock()
       const bytecode = await client.getBytecode({ address: target.address, blockNumber: block.number })
-      if (!bytecode || keccak256(bytecode).toLowerCase() !== target.runtimeCodeHash.toLowerCase()) throw new Error('The locker could not be verified. Please try again later.')
+      if (!bytecode || keccak256(bytecode).toLowerCase() !== target.runtimeCodeHash.toLowerCase()) throw new LockVerificationError('The locker could not be verified. Please try again later.')
       const lock = await client.readContract({ address: target.address, abi: LIQUIDITY_LOCKER_ABI, functionName: 'getLock', args: [BigInt(id)], blockNumber: block.number })
-      if (!validAddress(lock[0]) || lock[1] === 0n) throw new Error('No lock was found with this ID. Check the ID and locker.')
+      if (!validAddress(lock[0]) || lock[1] === 0n) throw new LockVerificationError('No lock was found with this ID. Check the ID and locker.')
       let amount = `${lock[1].toString()} base units`
       try {
         const decimals = await client.readContract({ address: lock[0], abi: erc20Abi, functionName: 'decimals', blockNumber: block.number })
         if (decimals <= 36) amount = `${formatUnits(lock[1], decimals)} LP tokens`
       } catch { /* The exact recorded amount remains available without metadata. */ }
-      if (lock[2] > 8_640_000_000_000n) throw new Error('The recorded unlock date cannot be displayed.')
+      if (lock[2] > 8_640_000_000_000n) throw new LockVerificationError('The recorded unlock date cannot be displayed.')
       result = { token: lock[0], amount, unlock: new Date(Number(lock[2]) * 1_000), withdrawer: lock[3], withdrawn: lock[4], block: block.number.toString(), timestamp: Number(block.timestamp) }
     } catch (error) {
-      const message = error instanceof Error ? error.message : ''
-      problem = /Choose LitVM|not in the Lester|could not be verified|No lock was found|This lock link|recorded unlock date/.test(message) ? message : 'We couldn’t load this lock. Try again in a moment.'
+      problem = error instanceof LockVerificationError ? error.message : 'We couldn’t load this lock. Try again in a moment.'
     }
   }
-  return <main className="workspace-page narrow">
+  return <main aria-label="Lock verification" className="workspace-page narrow">
     <header className="workspace-heading"><div><p className="workspace-eyebrow">Public verification</p><h1>Check a liquidity lock</h1><p>No wallet connection needed.</p></div><LockKeyhole size={28} className="hidden text-violet-300 sm:block" /></header>
     <form className="workspace-panel workspace-form" action="/locker/verify">
       <input type="hidden" name="chain" value="4441" />
@@ -57,7 +60,7 @@ export default async function VerifyLockPage({ searchParams }: { searchParams: P
       <dl className="workspace-facts"><div><dt>Locker generation</dt><dd>{target?.label}</dd></div><div><dt>Recorded amount</dt><dd>{result.amount}</dd></div><div><dt>Unlocks</dt><dd>{result.unlock.toLocaleString('en-GB', { timeZone: 'UTC' })} UTC</dd></div><div><dt>LP token</dt><dd><Link href={`/explorer/token/${result.token}`}>{result.token}</Link></dd></div><div><dt>Withdrawal wallet</dt><dd><Link href={`/portfolio?address=${result.withdrawer}`}>{result.withdrawer}</Link></dd></div></dl>
       <p className="workspace-note">This certificate shows the amount recorded by the selected locker.{target?.runtimeCodeHash.toLowerCase() === AUGUST_TESTNET_LOCKER.runtimeCodeHash && ' This generation could receive fewer tokens than it recorded when the token charged a transfer fee.'}</p>
       <details className="workspace-details"><summary>Verification details</summary><p>LitVM testnet · Chain 4441 · Block {result.block}</p><p>{target?.label} · {target?.address}</p><p>Contract code and lock state checked at the same block.</p></details>
-      {!result.withdrawn && <Link className="workspace-button mt-4 mr-3" href={`/locker?tab=my-locks&contract=${contract}&id=${id}`}>Open withdrawal</Link>}
+      {!result.withdrawn && <Link className="workspace-button mt-4 mr-3" href={`/locker?tab=my-locks&chain=4441&contract=${contract}&id=${id}`}>Open withdrawal</Link>}
       <Link className="workspace-button secondary mt-4" href={`/explorer/address/${contract}`}>View contract <ArrowUpRight size={16} /></Link>
     </section>}
   </main>

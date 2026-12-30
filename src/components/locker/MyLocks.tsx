@@ -17,6 +17,7 @@ import {
 import { useSafeWriteContract } from '@/hooks/useSafeWriteContract'
 import { LIQUIDITY_LOCKER_ABI } from '@/lib/contracts/liquidityLocker'
 import { LITVM_EXPLORER_URL } from '@/lib/explorerRpc'
+import { validAddress, validLockId } from '@/lib/projectJourney'
 import { getWalletErrorMessage } from '@/lib/walletErrors'
 import { TxStatusModal } from '@/components/shared/TxStatusModal'
 
@@ -89,7 +90,9 @@ export function MyLocks() {
     const query = new URLSearchParams(window.location.search)
     const requested = LOCKER_RECOVERY_TARGETS.find((entry) => entry.address.toLowerCase() === query.get('contract')?.toLowerCase())
     const id = query.get('id')
-    if (requested && id && /^(0|[1-9][0-9]{0,77})$/.test(id) && BigInt(id) < 2n ** 256n) {
+    if (query.getAll('contract').length !== 1 || query.getAll('id').length !== 1 ||
+        query.getAll('chain').length > 1 || (query.has('chain') && query.get('chain') !== '4441')) return
+    if (requested && validLockId(id)) {
       queueMicrotask(() => { setTargetId(requested.id); setLockIdInput(id); setLookupId(BigInt(id)) })
     }
   }, [])
@@ -99,12 +102,12 @@ export function MyLocks() {
     () => LOCKER_RECOVERY_TARGETS.find((candidate) => candidate.id === targetId) ?? LOCKER_RECOVERY_TARGETS[0],
     [targetId],
   )
-  const { data: targetBytecode, isLoading: isRuntimeLoading } = useBytecode({
+  const { data: targetBytecode, isLoading: isRuntimeLoading, isError: runtimeFailed } = useBytecode({
     address: target.address,
     chainId: litvm.id,
   })
   const targetRuntimeAttested = Boolean(
-    targetBytecode &&
+    !runtimeFailed && targetBytecode &&
     targetBytecode !== '0x' &&
     keccak256(targetBytecode).toLowerCase() === target.runtimeCodeHash.toLowerCase(),
   )
@@ -121,7 +124,8 @@ export function MyLocks() {
     chainId: litvm.id,
     query: { enabled: lookupId !== undefined },
   })
-  const lock = rawLock as LockRecord | undefined
+  const lock: LockRecord | undefined = !isError && rawLock && validAddress(rawLock[0]) &&
+    rawLock[1] > 0n && validAddress(rawLock[3]) ? rawLock : undefined
   const { data: tokenDecimals } = useReadContract({
     address: lock?.[0],
     abi: ERC20_ABI,
@@ -142,7 +146,7 @@ export function MyLocks() {
     connectedAddress && lock && connectedAddress.toLowerCase() === lock[3].toLowerCase(),
   )
   const unlocked = Boolean(lock && unixTimeSeconds !== null && lock[2] <= unixTimeSeconds)
-  const displayDecimals = typeof tokenDecimals === 'number' ? tokenDecimals : 18
+  const displayDecimals = typeof tokenDecimals === 'number' && tokenDecimals <= 36 ? tokenDecimals : undefined
   const displaySymbol = typeof tokenSymbol === 'string' && tokenSymbol ? tokenSymbol : 'LP'
 
   useEffect(() => {
@@ -158,13 +162,9 @@ export function MyLocks() {
   }, [receipt, refetchLock, txStatus])
 
   const handleLookup = () => {
-    try {
-      if (!/^\d+$/.test(lockIdInput.trim())) return
-      setLookupId(BigInt(lockIdInput.trim()))
-      setCurrentTxHash(undefined)
-    } catch {
-      setLookupId(undefined)
-    }
+    if (!validLockId(lockIdInput)) return
+    setLookupId(BigInt(lockIdInput))
+    setCurrentTxHash(undefined)
   }
 
   const handleWithdraw = async () => {
@@ -208,7 +208,7 @@ export function MyLocks() {
     <div className="space-y-6">
       <div className="analytics-card rounded-xl border border-white/10 bg-[var(--surface-1)] p-6 space-y-4">
         <div>
-          <h3 className="text-base font-semibold text-white">Lock Withdrawal & Legacy Recovery</h3>
+          <h2 className="text-base font-semibold text-white">Find a lock</h2>
           <p className="mt-1 text-sm text-white/50">
             Look up the lock on its source deployment. Retired lockers, when listed, expose withdrawal only and are never used for approvals or new deposits.
           </p>
@@ -236,9 +236,10 @@ export function MyLocks() {
 
         <div className="flex gap-2">
           <input
-            type="number"
-            min="0"
-            step="1"
+            type="text"
+            inputMode="numeric"
+            maxLength={78}
+            aria-invalid={lockIdInput !== '' && !validLockId(lockIdInput)}
             aria-label="Lock ID"
             value={lockIdInput}
             onChange={(event) => { setLockIdInput(event.target.value); setLookupId(undefined) }}
@@ -249,15 +250,18 @@ export function MyLocks() {
           <button
             type="button"
             onClick={handleLookup}
-            disabled={!/^\d+$/.test(lockIdInput.trim())}
+            disabled={!validLockId(lockIdInput)}
             className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-[var(--accent)] px-5 py-2.5 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-40"
           >
             <Search size={15} /> View lock
           </button>
         </div>
-        <p className="break-all font-mono text-xs text-white/30">{target.address}</p>
+        {lockIdInput && !validLockId(lockIdInput) && <p role="alert" className="text-sm text-amber-200">Enter the whole lock ID from the receipt without leading zeros.</p>}
+        <p className="break-all font-mono text-xs text-white/65">{target.address}</p>
         {isRuntimeLoading ? (
           <p className="text-xs text-white/40">Attesting exact locker runtime bytecode on LitVM…</p>
+        ) : runtimeFailed || targetBytecode === undefined ? (
+          <p role="status" className="text-sm text-amber-200">We couldn’t verify the locker right now. Withdrawals are unavailable until verification succeeds.</p>
         ) : !targetRuntimeAttested ? (
           <p className="rounded-lg border border-red-500/25 bg-red-500/10 p-3 text-sm text-red-200">
             Locker bytecode does not match the source-pinned recovery deployment. Withdrawal is blocked.
@@ -274,21 +278,24 @@ export function MyLocks() {
           ) : isError || !lock ? (
             <div className="flex gap-2 rounded-lg border border-red-500/25 bg-red-500/10 p-3 text-sm text-red-200">
               <TriangleAlert size={16} className="mt-0.5 shrink-0" />
-              This lock ID was not found on the selected source-pinned deployment.
+              {isError ? 'We couldn’t read this lock. Try again shortly.' : 'No lock found for this ID on the selected locker.'}
             </div>
           ) : (
             <>
               <div className="flex items-center gap-2 text-sm text-green-300">
-                <ShieldCheck size={16} /> On-chain lock #{lookupId.toString()}
+                {targetRuntimeAttested && <ShieldCheck size={16} />} Lock record #{lookupId.toString()}
               </div>
+              {target.runtimeCodeHash.toLowerCase() === AUGUST_TESTNET_LOCKER.runtimeCodeHash && (
+                <p className="text-sm text-amber-200">If the token charged a transfer fee, this locker may have received less than the recorded amount.</p>
+              )}
               <div className="grid gap-3 sm:grid-cols-2">
                 <div className="rounded-lg border border-white/8 bg-white/[0.025] p-3 text-sm">
                   <p className="text-white/40">LP token</p>
                   <p className="mt-1 font-mono text-white">{shortAddress(lock[0])}</p>
                 </div>
                 <div className="rounded-lg border border-white/8 bg-white/[0.025] p-3 text-sm">
-                  <p className="text-white/40">Amount</p>
-                  <p className="mt-1 text-white">{formatUnits(lock[1], displayDecimals)} {displaySymbol}</p>
+                  <p className="text-white/65">Recorded amount</p>
+                  <p className="mt-1 break-all text-white">{displayDecimals === undefined ? `${lock[1]} base units` : `${formatUnits(lock[1], displayDecimals)} ${displaySymbol}`}</p>
                 </div>
                 <div className="rounded-lg border border-white/8 bg-white/[0.025] p-3 text-sm">
                   <p className="text-white/40">Unlock time</p>

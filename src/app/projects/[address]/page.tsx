@@ -6,6 +6,7 @@ import { litvm } from '@/config/chains'
 import { UNISWAP_V2_FACTORY_ADDRESS, WRAPPED_ZKLTC_ADDRESS } from '@/config/contracts'
 import { UNISWAP_V2_FACTORY_ABI, UNISWAP_V2_PAIR_ABI } from '@/config/abis'
 import { ProjectActivity } from '@/components/projects/ProjectActivity'
+import { LOCKER_CREATION_AVAILABLE } from '@/lib/publicReleaseStatus'
 import { projectLinks, validAddress } from '@/lib/projectJourney'
 
 export const dynamic = 'force-dynamic'
@@ -46,7 +47,9 @@ export default async function ProjectPage({ params }: { params: Promise<{ addres
   const steps = [
     { title: 'Add liquidity', detail: 'Pair your token with test zkLTC so people can swap.', href: pair ? `/swap?addLiquidity=${pair}&token0=${address}&token1=${WRAPPED_ZKLTC_ADDRESS}` : links.pool, action: pair ? 'Manage liquidity' : 'Set up a pool', icon: Droplets },
     { title: 'Plan a presale', detail: 'Set your goal, dates, and token allocation.', href: links.presale, action: 'Create a presale', icon: Rocket },
-    { title: 'Lock liquidity', detail: 'Choose how long your LP tokens stay locked.', href: pair ? `/locker?lpToken=${pair}` : links.pool, action: pair ? 'Create a lock' : 'Set up liquidity first', icon: LockKeyhole },
+    LOCKER_CREATION_AVAILABLE
+      ? { title: 'Lock liquidity', detail: 'Choose how long your LP tokens stay locked.', href: pair ? `/locker?lpToken=${pair}` : links.pool, action: pair ? 'Create a lock' : 'Set up liquidity first', icon: LockKeyhole }
+      : { title: 'Check a liquidity lock', detail: 'New deposits are paused. Look up an existing lock by its locker and ID.', href: '/locker/verify', action: 'Verify a certificate', icon: LockKeyhole },
     { title: 'Schedule vesting', detail: 'Release team or community tokens over time.', href: links.vesting, action: 'Set up vesting', icon: CalendarClock },
     { title: 'Distribute tokens', detail: 'Review your recipient list and send in batches.', href: links.airdrop, action: 'Prepare a distribution', icon: Send },
   ]

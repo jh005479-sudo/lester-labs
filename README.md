@@ -1,10 +1,9 @@
 # Lester Labs
 
-Lester Labs is an independent LiteForge testnet toolkit currently operating in
-post-compromise containment. Read-only discovery and narrowly scoped recovery
-flows remain available; new paid writes, approvals, swaps, liquidity additions,
-governance writes, and contract creation remain disabled until the complete
-replacement stack is clean-built, deployed, verified, and source-pinned.
+Lester Labs is a toolkit for the LitVM LiteForge public testnet. The frontend
+uses the approved immutable testnet contracts on chain 4441. Use disposable
+test wallets and valueless test assets only. Real-value deployment remains
+blocked. The source and the public website can be on different revisions.
 
 This repository contains two main workspaces:
 
@@ -31,15 +30,17 @@ durable target. Generate replacement controller and treasury addresses on a
 separately trusted device, record public addresses only, and treat containment
 as incomplete until independent live-chain verification passes.
 
-## Platform Surface During Containment
+## Testnet tools and recovery
 
-- `/security` for the public containment and recovery status
-- `/locker`, `/vesting`, `/launchpad`, `/swap`, and `/pool` for source-pinned
-  discovery or the specifically labelled recovery paths
-- `/analytics`, `/portfolio`, `/ledger`, and `/explorer` for bounded or
-  read-only views whose coverage is stated in the interface
-- `/launch`, `/airdrop`, `/governance`, and every other ordinary write surface
-  remain fail-closed until replacement activation
+- Start with `/setup` and `/projects`. Review transactions at `/transactions`.
+- The testnet deployment supports tokens, vesting, swaps, liquidity pools,
+  presales, distributions and Ledger posts subject to live preflight checks.
+- New locker deposits and approvals are paused. Use `/locker/verify` to look up
+  existing records and `/locker` for eligible withdrawals. Governance voting
+  is disabled. Legacy contracts are restricted to authenticated recovery.
+- See [Security policy](SECURITY.md) for incident reporting and
+  [network and locker migration](docs/security/ZEEVE-AND-LOCKER-REMEDIATION.md)
+  for the deployment and verification requirements.
 
 ## Getting Started
 
@@ -188,7 +189,7 @@ The older ILO factories and connector are legacy recovery surfaces: new
 creation, funding, contribution, and finalization remain disabled against them.
 New testnet launches use only the immutable replacement factory/connector after
 chain, runtime, target, fee, and state checks. Swap, pool, token, vesting,
-locker, and Ledger paid writes likewise re-read their live owner/treasury or
+and Ledger paid writes likewise re-read their live owner/treasury or
 DEX fee controls before submission.
 
 ## Documentation

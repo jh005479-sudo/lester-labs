@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { projectLinks, lockVerificationLink, restoreFormDraft, safeReturnPath } from './projectJourney.ts'
+import { projectLinks, validLockId, lockVerificationLink, restoreFormDraft, safeReturnPath } from './projectJourney.ts'
 import { parseTransactionHistory } from './transactionHistory.ts'
 
 const address = '0x1111111111111111111111111111111111111111'
@@ -20,7 +20,11 @@ test('setup returns only to exact known pages', () => {
 })
 test('certificate identity includes the chain, locker and bounded integer ID', () => {
   assert.equal(lockVerificationLink(address, '0'), `/locker/verify?chain=4441&contract=${address}&id=0`)
-  for (const id of ['-1', '1e2', '01', (2n ** 256n).toString()]) assert.throws(() => lockVerificationLink(address, id))
+  assert.equal(validLockId((2n ** 256n - 1n).toString()), true)
+  for (const id of [null, ['0'], '-1', '1e2', '01', '12.5', '1'.repeat(1000), (2n ** 256n).toString()]) {
+    assert.equal(validLockId(id), false)
+    assert.throws(() => lockVerificationLink(address, id))
+  }
 })
 test('draft restoration preserves schema and ignores unexpected or oversized values', () => {
   const defaults = { name: '', enabled: false, decimals: 18 }

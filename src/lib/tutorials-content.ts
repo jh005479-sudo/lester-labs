@@ -430,8 +430,8 @@ export const TUTORIALS: TutorialArticle[] = [
 
   {
     slug: 'liquidity-locker-guide',
-    title: 'Liquidity Locker — Immutable Replacement and Legacy Withdrawal',
-    subtitle: 'How new source-pinned testnet locks work, what a lock does not prove, and how an authenticated matured legacy withdrawal remains separate.',
+    title: 'Liquidity Locker — Verify and Withdraw',
+    subtitle: 'Find a lock by its original contract and ID, check the recorded amount, and withdraw after maturity.',
     badge: 'Locker',
     badgeColor: '#f59e0b',
     readTime: '5 min read',
@@ -448,7 +448,7 @@ export const TUTORIALS: TutorialArticle[] = [
         type: 'callout',
         callout: {
           type: 'info',
-          text: 'Never grant an allowance to the legacy locker. New locks use only the immutable replacement after chain/runtime/spender/fee checks. A legacy withdrawal is limited to a source-authenticated matured record whose withdrawer matches the connected wallet.',
+          text: 'New deposits are paused. Do not approve tokens for the locker. The August locker can record a larger amount than it received when a token charges a transfer fee. A withdrawal requires the wallet named on the original lock.',
         },
       },
       {

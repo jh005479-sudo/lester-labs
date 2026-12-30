@@ -32,7 +32,7 @@ publishing on-chain messages on LitVM testnet.
 | DEX Connector | `0xbB4e527216ac0e0709Bf57ff718ca417ba85AaDF` |
 | Token Factory | `0x1A098a86d4C73b44d38e40711e0dd869591B4F60` |
 | Vesting Factory | `0x1808852Ce3EBbD2242174Eea672498a384108E2d` |
-| Liquidity Locker | `0xEfE43FB51a3219B35Ffc30e508e14003752fc18f` |
+| Liquidity Locker (withdrawals only) | `0xEfE43FB51a3219B35Ffc30e508e14003752fc18f` |
 | Airdrop / Disperse | `0x80Cc00444Ac78959520052A3333184C5E81B0EA5` |
 | Launchpad Factory | `0x412e29e77500752A7B62489c0FaAE6560E8c4380` |
 | Ledger | `0xEdf195A557EaAE7829f867d6f84316908A65D9B1` |
@@ -47,7 +47,7 @@ publishing on-chain messages on LitVM testnet.
 | Token Factory | Create ERC-20 tokens with optional mint, burn, and pause features |
 | Airdrop | Send native or ERC-20 assets to multiple recipients |
 | Vesting | Create token vesting schedules and release vested tokens |
-| Liquidity Locker | Lock LP tokens until a selected timestamp |
+| Liquidity Locker | Verify existing locks and withdraw eligible LP tokens. New deposits are paused. |
 | DEX | Create pairs, add or remove liquidity, and swap assets |
 | Launchpad | Create and manage token sales with liquidity provisioning |
 | Ledger | Publish and browse short on-chain messages |
