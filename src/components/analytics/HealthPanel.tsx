@@ -91,16 +91,16 @@ export function HealthPanel() {
           ))}
         </dl>
       ) : (
-        <p className="rounded-lg border border-amber-400/20 bg-amber-400/5 p-4 text-sm text-amber-100/70">
+        <p role="status" className="rounded-lg border border-amber-400/20 bg-amber-400/5 p-4 text-sm text-amber-100/90">
           {failed ? 'We couldn’t load the latest block. Try again shortly.' : 'Loading the latest block…'}
         </p>
       )}
-      <div className="mt-5 flex items-start gap-3 rounded-lg border border-emerald-400/20 bg-emerald-400/5 p-4">
+      {snapshot && <div className="mt-5 flex items-start gap-3 rounded-lg border border-emerald-400/20 bg-emerald-400/5 p-4">
         <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-emerald-300" />
         <p className="text-xs leading-5 text-emerald-100/70">
           A snapshot from LitVM, updated when you open this page. It does not measure network uptime or daily activity.
         </p>
-      </div>
+      </div>}
     </section>
   )
 }

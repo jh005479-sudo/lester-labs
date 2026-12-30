@@ -13,7 +13,7 @@ describe('shared UI regression contracts', () => {
   it('tears down homepage observers and pointer listeners without injecting fonts', async () => {
     const page = await source('src/app/page.tsx')
 
-    assert.doesNotMatch(page, /fonts\.googleapis\.com/)
+    assert.equal(page.includes('fonts.googleapis.com'), false)
     assert.match(page, /revealObserver\.disconnect\(\)/)
     assert.match(page, /bgObserver\.disconnect\(\)/)
     assert.match(page, /removeEventListener\('mousemove'/)
@@ -122,6 +122,14 @@ describe('shared UI regression contracts', () => {
 
     assert.match(hook, /fetchLedgerHistoryPage/)
     assert.doesNotMatch(hook, /topics: \[LEDGER_MESSAGE_POSTED_TOPIC, null, indices\.map/)
+    assert.doesNotMatch(hook, /fromBlock: '0x1'|padAddressTopic|bufferHistoryUntilPageFilled/)
+    assert.equal(hook.match(/'eth_getLogs'/g)?.length, 1)
+    assert.match(hook, /getLedgerPollWindow\(lastPolledBlockRef\.current, latestBlock\)/)
+    assert.match(hook, /countViewerPosts\(messages, viewerAddress\)/)
+    assert.match(page, /initializationReady: ledgerConfigured,/)
+    assert.match(await source('src/components/ledger/LedgerStats.tsx'), /Your posts in loaded messages/)
+    assert.doesNotMatch(await source('src/components/ledger/MessageFeed.tsx'), /IntersectionObserver/)
+    assert.match(history, /readBoundedJson\(response, MAX_HISTORY_BYTES\)/)
     assert.match(history, /normalizeExplorerLedgerHistoryPage/)
     const parsing = await source('src/lib/contracts/ledgerHistoryParsing.ts')
     assert.match(parsing, /returnedAddress\.toLowerCase\(\) !== expectedAddress\.toLowerCase\(\)/)

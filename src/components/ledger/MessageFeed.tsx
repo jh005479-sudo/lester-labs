@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Loader2, Radio, RefreshCcw } from 'lucide-react'
 import { MessageCard } from '@/components/ledger/MessageCard'
 import { type LedgerMessage } from '@/lib/contracts/ledger'
@@ -44,32 +44,11 @@ export function MessageFeed({
   messages,
 }: MessageFeedProps) {
   const [now, setNow] = useState(() => Date.now())
-  const sentinelRef = useRef<HTMLDivElement | null>(null)
-  const loadMoreRef = useRef(loadMore)
 
   useEffect(() => {
     const interval = window.setInterval(() => setNow(Date.now()), 30_000)
     return () => window.clearInterval(interval)
   }, [])
-
-  useEffect(() => {
-    loadMoreRef.current = loadMore
-  }, [loadMore])
-
-  useEffect(() => {
-    if (!sentinelRef.current || !hasMore) return
-
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (!entries[0]?.isIntersecting || isLoadingMore || isLoadingInitial) return
-        void loadMoreRef.current()
-      },
-      { rootMargin: '320px 0px' },
-    )
-
-    observer.observe(sentinelRef.current)
-    return () => observer.disconnect()
-  }, [hasMore, isLoadingInitial, isLoadingMore])
 
   return (
     <section
@@ -95,7 +74,7 @@ export function MessageFeed({
           </span>
           <h2 className="text-2xl font-semibold tracking-tight">Newest returned marks</h2>
           <p className="mt-2 text-sm leading-6" style={{ color: 'rgba(240,238,245,0.5)' }}>
-            Newly returned events are prepended, and older logs load in bounded pages from the chain&apos;s public index. Every item is decoded against the source-pinned contract event, but this convenience view is not a complete archive.
+            New posts appear at the top. Load up to 50 older messages at a time from the public index. The index may omit events. Your post count covers only messages loaded on this page.
           </p>
         </div>
 
@@ -104,19 +83,20 @@ export function MessageFeed({
           style={{
             borderColor: 'rgba(255,255,255,0.08)',
             background: 'rgba(255,255,255,0.03)',
-            color: connectionMode === 'polling' ? '#bbf7d0' : '#dbe2ff',
+            color: error ? '#fecaca' : connectionMode === 'polling' ? '#bbf7d0' : '#dbe2ff',
           }}
         >
           {connectionMode === 'polling' && <RefreshCcw size={13} />}
           {connectionMode === 'connecting' && <Loader2 size={13} className="animate-spin" />}
-          {connectionMode === 'polling' && 'Refreshes every 30 seconds'}
+          {connectionMode === 'polling' && (error ? 'Updates may be incomplete' : 'Refreshes every 30 seconds')}
           {connectionMode === 'connecting' && 'Connecting'}
         </div>
       </div>
 
       {error && (
         <div
-          className="mb-5 rounded-2xl border px-4 py-3 text-sm"
+          role="status"
+          className="mb-5 rounded-2xl border px-4 py-3 text-sm wrap-anywhere"
           style={{
             borderColor: 'rgba(248,113,113,0.22)',
             background: 'rgba(248,113,113,0.08)',
@@ -136,7 +116,7 @@ export function MessageFeed({
           </>
         )}
 
-        {!isLoadingInitial && messages.length === 0 && (
+        {!error && !isLoadingInitial && !hasMore && messages.length === 0 && (
           <div
             className="rounded-[24px] border px-6 py-16 text-center"
             style={{
@@ -144,9 +124,9 @@ export function MessageFeed({
               background: 'rgba(255,255,255,0.02)',
             }}
           >
-            <h3 className="text-lg font-semibold">Be the first to leave a mark...</h3>
+            <h3 className="text-lg font-semibold">No messages found</h3>
             <p className="mx-auto mt-2 max-w-md text-sm leading-6" style={{ color: 'rgba(240,238,245,0.48)' }}>
-              The ledger is empty for now. The first confirmed post becomes part of LitVM history.
+              No posts were returned in this sample.
             </p>
           </div>
         )}
@@ -156,10 +136,8 @@ export function MessageFeed({
         ))}
       </div>
 
-      <div ref={sentinelRef} className="h-6" />
-
-      {hasMore && (
-        <div className="mt-2 flex justify-center">
+      {hasMore && !isLoadingInitial && (
+        <div className="mt-8 flex justify-center">
           <button
             onClick={() => void loadMore()}
             disabled={isLoadingMore}
@@ -171,7 +149,7 @@ export function MessageFeed({
                 Loading older messages...
               </>
             ) : (
-              'Load older messages'
+              messages.length ? 'Load older messages' : 'Load messages'
             )}
           </button>
         </div>

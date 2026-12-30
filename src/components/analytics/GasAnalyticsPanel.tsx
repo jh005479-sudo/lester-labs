@@ -66,7 +66,7 @@ export function GasAnalyticsPanel() {
       ) : (
         <div className="flex items-start gap-3 rounded-lg border border-amber-400/20 bg-amber-400/5 p-4">
           <Activity className="mt-0.5 h-4 w-4 shrink-0 text-amber-300" />
-          <p className="text-sm text-amber-100/70">{error ?? 'Loading gas price…'}</p>
+          <p role="status" className="text-sm text-amber-100/90">{error ?? 'Loading gas price…'}</p>
         </div>
       )}
       <div className="mt-5 flex items-start gap-3 rounded-lg border border-emerald-400/20 bg-emerald-400/5 p-4">

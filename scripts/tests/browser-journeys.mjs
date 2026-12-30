@@ -1,6 +1,8 @@
 /** Local-only browser regression tests. Uses an already installed Chromium; downloads nothing. */
 import assert from 'node:assert/strict'
 import { PLATFORM_ACTIVITY_BASELINE as baseline } from '../../src/config/platformActivitySnapshot.ts'
+import { LEDGER_ADDRESS } from '../../src/config/contracts.ts'
+import { encodeAbiParameters, keccak256, toHex } from 'viem'
 import { spawn } from 'node:child_process'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -21,6 +23,8 @@ const requests = new Map()
 let sessionId
 let connectionError
 let serveZeroFactoryFee = false
+let serveLedgerIndex = false
+const ledgerPages = []
 const failConnection = error => {
   connectionError = error
   for (const pending of requests.values()) { clearTimeout(pending.timeout); pending.reject(error) }
@@ -45,6 +49,24 @@ try {
       // Tests never contact RPCs, metrics providers, wallets, or other external services.
       const url = new URL(message.params.request.url)
       const local = url.origin === base.origin || ['data:', 'blob:'].includes(url.protocol)
+      if (serveLedgerIndex && url.origin === 'https://explorer.testnet.liteforge.zeeve.net' &&
+          url.pathname === `/api/v2/addresses/${LEDGER_ADDRESS}/logs` && message.params.request.method === 'GET') {
+        const topic = keccak256(toHex('MessagePosted(address,uint256,uint256,bytes)'))
+        assert.equal(url.searchParams.get('topic'), topic)
+        const cursor = url.searchParams.get('block_number')
+        ledgerPages.push(cursor)
+        const item = {
+          address: { hash: LEDGER_ADDRESS }, block_number: cursor ? 99 : 100, index: 0,
+          topics: [topic, toHex(1n, { size: 32 }), toHex(cursor ? 0n : 1n, { size: 32 }), null],
+          data: encodeAbiParameters([{ type: 'uint256' }, { type: 'bytes' }],
+            [1_750_000_000n, toHex(cursor ? 'Earlier indexed post' : 'Recent indexed post')]),
+        }
+        const payload = { items: [item], next_page_params: cursor ? null : { block_number: 100, index: 0 } }
+        await send('Fetch.fulfillRequest', { requestId: message.params.requestId, responseCode: 200,
+          responseHeaders: [{ name: 'Access-Control-Allow-Origin', value: base.origin }, { name: 'Content-Type', value: 'application/json' }],
+          body: Buffer.from(JSON.stringify(payload)).toString('base64') }, message.sessionId)
+        return
+      }
       if (serveZeroFactoryFee && url.origin === 'https://rpc.testnet.liteforge.zeeve.net') {
         const request = message.params.request
         const cors = [
@@ -122,8 +144,8 @@ try {
       return result.result.value
     } finally { await send('Runtime.releaseObject', { objectId }) }
   }
-  const waitFor = async (expression) => {
-    for (let attempt = 0; attempt < 120; attempt++) {
+  const waitFor = async (expression, attempts = 120) => {
+    for (let attempt = 0; attempt < attempts; attempt++) {
       if (await evaluate(expression)) return
       await pause(100)
     }
@@ -190,7 +212,15 @@ try {
   assert.equal(await evaluate('document.body.innerText.includes("Connect your wallet when you’re ready")'), true)
   console.log('PASS token handoff without a wallet')
   await navigate(`/locker/verify?chain=1&id=1`, 'Choose LitVM testnet')
-  console.log('PASS public certificate rejects the wrong chain')
+  await navigate('/locker/verify?chain=4441&id=1&contract=one&contract=two', 'Choose one chain, locker and lock ID.')
+  await navigate('/locker/verify?id=' + (2n ** 256n), 'This lock link is invalid.')
+  await navigate('/locker', 'New deposits are paused')
+  assert.equal(await evaluate('Array.from(document.querySelectorAll("main button")).find(el => el.textContent === "New lock")?.disabled'), true)
+  await fill('input[aria-label="Lock ID"]', '01')
+  await waitFor('document.querySelector("main [role=alert]")?.textContent.includes("without leading zeros")')
+  await fill('input[aria-label="Lock ID"]', '0')
+  await waitFor('Array.from(document.querySelectorAll("main button")).some(el=>el.textContent.includes("View lock") && !el.disabled)')
+  console.log('PASS paused locker and certificate checks for wrong chain, duplicate targets and invalid IDs')
   await navigate(`/portfolio?address=${token}`, 'Portfolio')
   await waitForFunction('function(token) { return document.body.innerText.includes(token.slice(0, 6)) || Array.from(document.querySelectorAll("input")).some(el => el.value === token) }', [token])
   console.log('PASS address-only portfolio')
@@ -264,8 +294,46 @@ try {
     await navigate(path,text); await noOverflow()
   }
   console.log('PASS five mobile routes without horizontal overflow')
-  for (const [path,text] of [['/swap','Lester Swap'],['/pool','Liquidity Pool'],['/launch','Lester Minter'],['/launchpad','Lester Launch'],['/airdrop','Lester Dropper'],['/docs','Lester Labs Documentation'],['/tutorials','LitVM DeFi Tutorials'],['/governance','Lester Gov'],['/locker','New deposits are paused'],['/vesting','Plan your token releases'],['/portfolio','Your portfolio']]) {
+  const mobileTools = [
+    ['/swap','Lester Swap'],['/pool','Liquidity Pool'],['/launch','Lester Minter'],
+    ['/launchpad','Lester Launch'],['/airdrop','Lester Dropper'],['/docs','Lester Labs Documentation'],
+    ['/tutorials','LitVM DeFi Tutorials'],['/governance','Lester Gov'],['/locker','New deposits are paused'],
+    ['/vesting','Plan your token releases'],['/portfolio','Your portfolio'],
+    ['/explorer','Latest Block'],['/explorer/health','Network health'],['/analytics','Activity, at a glance.'],
+    ['/ledger','Message composer'],['/charts','Explore markets'],
+  ]
+  for (const [path,text] of mobileTools) {
     await navigate(path,text)
+    if (path === '/explorer') {
+      await fill('main input[type=search]', '1234')
+      await evaluate('document.querySelector("main input[type=search]").focus()')
+      await pressKey('Tab')
+      assert.equal(await evaluate('document.activeElement.matches(\'main button[type=submit][aria-label="Search"]:enabled\')'), true)
+      await waitFor('Array.from(document.querySelectorAll("main [role=status]")).filter(el=>el.textContent === "Update unavailable").length === 2')
+    } else if (path === '/explorer/health' || path === '/analytics') {
+      await waitFor('Array.from(document.querySelectorAll("main [role=status]")).some(el=>el.textContent.includes("We couldn’t load the latest block"))')
+      if (path === '/analytics') {
+        await waitFor('Array.from(document.querySelectorAll("main [role=status]")).some(el=>el.textContent.includes("We couldn’t load the current gas price"))')
+      }
+    } else if (path === '/ledger') {
+      // Allow the wallet client's bounded transport and query retries to finish.
+      await waitFor('Array.from(document.querySelectorAll("main [role=status]")).some(el=>el.textContent.includes("We couldn’t refresh the Ledger"))', 300)
+      await waitFor('Array.from(document.querySelectorAll("main [role=status]")).filter(el=>el.textContent === "Unavailable").length === 2')
+      assert.equal(await evaluate('document.querySelector("main").innerText.includes("No messages found")'), false)
+      serveLedgerIndex = true
+      await evaluate('Array.from(document.querySelectorAll("main button")).find(el => el.textContent === "Load messages").click()')
+      await waitFor('document.querySelector("main").innerText.includes("Recent indexed post")')
+      assert.deepEqual(ledgerPages, [null])
+      await evaluate('Array.from(document.querySelectorAll("main button")).find(el => el.textContent === "Load older messages").click()')
+      await waitFor('document.querySelector("main").innerText.includes("Earlier indexed post")')
+      assert.deepEqual(ledgerPages, [null, '100'])
+      assert.equal(await evaluate('document.querySelector("main").innerText.includes("Load older messages")'), false)
+      serveLedgerIndex = false
+      console.log('PASS Ledger retries and pages the public index while the counter and polling RPC are unavailable')
+    } else if (path === '/charts') {
+      await waitFor('document.querySelector("main aside [role=status]")?.textContent.includes("We couldn’t load market data")', 300)
+      assert.equal(await evaluate('/0 factory pairs|No matching LitVM pairs/.test(document.querySelector("main").innerText)'), false)
+    }
     await noOverflow()
     const semantics = await evaluate(`(() => {
       const visible = (element) => { const rect = element.getBoundingClientRect(); const style = getComputedStyle(element); return rect.width > 0 && rect.height > 0 && style.visibility !== 'hidden' && style.display !== 'none' }
@@ -282,6 +350,7 @@ try {
     assert.deepEqual(semantics, { mains: 1, namedMain: true, h1s: 1, unnamed: 0, undersized: 0 }, `${path} mobile semantics regressed`)
   }
   console.log('PASS tool routes with one main, one h1, named controls, and 44px mobile targets')
+  console.log('PASS mobile search keyboard access and announced offline states for Explorer, Health, Analytics, Ledger and Charts')
 } finally {
   for (const pending of requests.values()) { clearTimeout(pending.timeout); pending.reject(new Error('Browser closed')) }
   requests.clear()

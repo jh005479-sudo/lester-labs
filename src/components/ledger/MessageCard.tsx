@@ -42,7 +42,8 @@ export function MessageCard({ message, now }: MessageCardProps) {
             href={`${LEDGER_EXPLORER_BASE_URL}/address/${message.sender}`}
             target="_blank"
             rel="noopener noreferrer"
-            className="inline-flex items-center gap-1 rounded-full border px-3 py-1 text-[11px] font-medium tracking-[0.12em] uppercase transition-colors"
+            aria-label={`View sender ${message.sender} in the explorer`}
+            className="inline-flex min-h-11 items-center gap-1 rounded-full border px-3 py-1 text-[11px] font-medium tracking-[0.12em] uppercase transition-colors"
             style={{
               borderColor: 'rgba(255,255,255,0.08)',
               color: '#cfd4ff',
@@ -68,9 +69,10 @@ export function MessageCard({ message, now }: MessageCardProps) {
               href={`${LEDGER_EXPLORER_BASE_URL}/tx/${message.txHash}`}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex items-center gap-1 transition-colors hover:text-white"
+              aria-label={`View transaction for message ${message.index}`}
+              className="inline-flex min-h-11 items-center gap-1 transition-colors hover:text-white"
             >
-              View tx
+              View transaction
               <ExternalLink size={12} />
             </a>
           )}

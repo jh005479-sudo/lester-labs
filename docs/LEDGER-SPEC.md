@@ -1,4 +1,22 @@
-# The Ledger — Full Build Brief for Codex
+# The Ledger
+
+## Current testnet implementation
+
+The posting limit is 1,024 UTF-8 bytes. The contract forwards the configured
+treasury share on each post and retains the remainder for a permissionless
+flush to the same treasury. The interface reads the posting fee and message
+count separately. A failed read leaves the corresponding value unavailable.
+
+The explorer supplies at most 50 indexed messages per request with a 1 MiB
+response limit. Users request older pages explicitly. The viewer count covers
+only loaded messages. Polls cover at most 256 blocks, with a notice when
+blocks were skipped. A failed counter read does not trigger a full chain scan.
+
+## Original build brief (historical)
+
+The proposal below predates this implementation. Its deployment, fee, length,
+and scrolling instructions are historical. Use the checked-in source and the
+protected release process for current operations.
 
 > **Post-compromise status:** this is the original product brief. The reviewed
 > replacement source in `contracts/contracts/TheLedger.sol` is authoritative.

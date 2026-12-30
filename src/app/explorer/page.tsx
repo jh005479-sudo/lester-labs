@@ -118,7 +118,7 @@ export default function ExplorerPage() {
 
   return (
     <div className="min-h-screen bg-[var(--background)] text-[var(--foreground)]">
-      <main className="pt-[120px] max-w-7xl mx-auto px-4 pb-20">
+      <main aria-label="Explorer" className="pt-[120px] max-w-7xl mx-auto px-4 pb-20">
         {/* Header */}
         <div className="mb-6">
           <h1 className="text-2xl font-bold tracking-tight">Explorer</h1>
@@ -133,22 +133,25 @@ export default function ExplorerPage() {
               className="analytics-card rounded-lg border border-white/10 bg-[var(--surface-1)] px-4 py-3"
             >
               <p className="text-xs text-white/40 uppercase tracking-wider">{stat.label}</p>
-              <p className="text-lg font-semibold font-mono text-white mt-1">{stat.value}</p>
+              <p className="mt-1 text-base font-semibold font-mono text-white wrap-anywhere sm:text-lg">{stat.value}</p>
             </div>
           ))}
         </div>
 
         {/* Search Bar */}
-        <form onSubmit={handleSearch} className="relative mb-8">
-          <Search className="absolute left-4 top-1/2 -translate-y-1/2 h-5 w-5 text-white/30" />
+        <form onSubmit={handleSearch} role="search" aria-label="Explorer" className="mb-8 flex items-center gap-2">
           <input
             aria-label="Search LitVM explorer"
-            type="text"
+            type="search"
+            enterKeyHint="search"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search by address, tx hash, or block number"
-            className="analytics-card w-full rounded-lg border border-white/10 bg-[var(--surface-1)] py-3 pl-12 pr-4 text-sm text-white placeholder:text-white/30 focus:border-[var(--accent)] focus:outline-none transition-colors font-mono"
+            placeholder="Address, tx hash or block"
+            className="analytics-card min-h-11 min-w-0 flex-1 rounded-lg border border-white/10 bg-[var(--surface-1)] px-3 py-2 text-base text-white placeholder:text-white/55 focus:border-[var(--accent)] transition-colors"
           />
+          <button type="submit" aria-label="Search" disabled={!searchQuery.trim()} className="inline-flex size-11 shrink-0 items-center justify-center rounded-lg border border-white/15 bg-white/5 hover:bg-white/10 disabled:opacity-50">
+            <Search aria-hidden size={20} />
+          </button>
         </form>
         <div className="-mt-5 mb-8 flex flex-wrap items-center gap-2">
           <button
@@ -215,7 +218,7 @@ export default function ExplorerPage() {
           <div className="analytics-card rounded-xl border border-white/10 bg-[var(--surface-1)] overflow-hidden">
             <div className="flex items-center justify-between border-b border-white/10 px-5 py-4">
               <h2 className="text-lg font-semibold text-white">Latest Blocks</h2>
-              <span className="text-xs text-white/40">{stageErrors.blocks ? (summary.blocks.length ? 'Last known blocks · update unavailable' : 'Update unavailable') : 'Auto-refreshing'}</span>
+              <span role="status" className="text-xs text-white/65">{stageErrors.blocks ? (summary.blocks.length ? 'Last known blocks · update unavailable' : 'Update unavailable') : 'Auto-refreshing'}</span>
             </div>
             <div className="divide-y divide-white/5">
               {summary.blocks.map((block) => (
@@ -266,7 +269,7 @@ export default function ExplorerPage() {
           <div className="analytics-card rounded-xl border border-white/10 bg-[var(--surface-1)] overflow-hidden">
             <div className="flex items-center justify-between border-b border-white/10 px-5 py-4">
               <h2 className="text-lg font-semibold text-white">Latest Transactions</h2>
-              <span className="text-xs text-white/40">{stageErrors.transactions ? (summary.transactions.length ? 'Last known transactions · update unavailable' : 'Update unavailable') : 'Auto-refreshing'}</span>
+              <span role="status" className="text-xs text-white/65">{stageErrors.transactions ? (summary.transactions.length ? 'Last known transactions · update unavailable' : 'Update unavailable') : 'Auto-refreshing'}</span>
             </div>
             <div className="divide-y divide-white/5">
               {summary.transactions.map((tx, i) => (

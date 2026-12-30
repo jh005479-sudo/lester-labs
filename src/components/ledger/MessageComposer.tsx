@@ -116,7 +116,7 @@ export function MessageComposer({ address, onConfirmed }: MessageComposerProps) 
       treasuryRequired: true,
     })
   const paidActionReady = feeReady && ledgerControlApproved
-  const feeDisplay = feeReady ? formatLedgerFee(feeToPay) : '...'
+  const feeDisplay = feeReady ? `${formatLedgerFee(feeToPay)} zkLTC` : isFeeLoading ? 'Loading…' : 'Unavailable'
 
   const applyReceiptError = useEffectEvent((message: string) => {
     setPhase('error')
@@ -240,7 +240,7 @@ export function MessageComposer({ address, onConfirmed }: MessageComposerProps) 
 
       }}
     >
-      <div className="mb-6 flex items-start justify-between gap-4">
+      <div className="mb-6 flex flex-col items-start justify-between gap-4 sm:flex-row xl:flex-col">
         <div>
           <span
             className="mb-3 inline-flex items-center gap-2 rounded-full border px-3 py-1 text-[11px] uppercase tracking-[0.14em]"
@@ -268,7 +268,7 @@ export function MessageComposer({ address, onConfirmed }: MessageComposerProps) 
           <div className="text-[11px] uppercase tracking-[0.14em]" style={{ color: 'rgba(240,238,245,0.38)' }}>
             Configured fee
           </div>
-          <div className="mt-1 font-mono text-sm text-white">{feeDisplay} zkLTC</div>
+          <div className="mt-1 font-mono text-sm text-white">{feeDisplay}</div>
         </div>
       </div>
 
@@ -307,10 +307,13 @@ export function MessageComposer({ address, onConfirmed }: MessageComposerProps) 
         </div>
       ) : (
         <>
-          <label className="mb-3 block text-[11px] uppercase tracking-[0.14em]" style={{ color: 'rgba(240,238,245,0.4)' }}>
+          <label htmlFor="ledger-message" className="mb-3 block text-[11px] uppercase tracking-[0.14em] text-white/70">
             Message body
           </label>
           <textarea
+            id="ledger-message"
+            aria-describedby="ledger-message-limit"
+            aria-invalid={isTooLong}
             value={draft}
             onChange={(event) => {
               setDraft(event.target.value)
@@ -320,7 +323,7 @@ export function MessageComposer({ address, onConfirmed }: MessageComposerProps) 
               }
             }}
             placeholder="Draft a message for the activated replacement..."
-            className="min-h-[260px] w-full rounded-[24px] border px-5 py-4 text-sm leading-7 outline-none transition-colors sm:text-[15px]"
+            className="min-h-[260px] w-full rounded-[24px] border px-5 py-4 text-base leading-7 transition-colors sm:text-[15px]"
             style={{
               background: '#080613',
               borderColor: isTooLong ? 'rgba(248,113,113,0.5)' : 'rgba(255,255,255,0.08)',
@@ -331,15 +334,15 @@ export function MessageComposer({ address, onConfirmed }: MessageComposerProps) 
             }}
           />
 
-          <div className="mt-4 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-            <div className="space-y-1">
+          <div className="mt-4 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between xl:flex-col">
+            <div id="ledger-message-limit" className="space-y-1">
               <div
                 className="font-mono text-sm"
                 style={{ color: isTooLong ? 'var(--error)' : 'rgba(240,238,245,0.74)' }}
               >
                 {byteLength} / {LEDGER_MAX_MESSAGE_BYTES} bytes
               </div>
-              <p className="text-xs" style={{ color: 'rgba(240,238,245,0.38)' }}>
+              <p className="text-xs text-white/70">
                 UTF-8 byte limit applies. Whitespace-only messages are rejected.
               </p>
             </div>
@@ -360,7 +363,7 @@ export function MessageComposer({ address, onConfirmed }: MessageComposerProps) 
             <button
               onClick={isWrongNetwork ? handleSwitchNetwork : handlePost}
               disabled={buttonDisabled}
-              className="cin-btn min-w-[260px] self-start disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:translate-y-0 disabled:hover:shadow-none"
+              className="cin-btn min-h-11 w-full self-start sm:w-auto disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:translate-y-0 disabled:hover:shadow-none"
             >
               {!paidActionReady && <>New Ledger Posts Disabled</>}
               {paidActionReady && isWrongNetwork && (
@@ -382,7 +385,7 @@ export function MessageComposer({ address, onConfirmed }: MessageComposerProps) 
                 </>
               )}
               {paidActionReady && !isWrongNetwork && (phase === 'idle' || phase === 'confirmed' || phase === 'error') && (
-                <>Post to The Ledger — {feeDisplay} zkLTC</>
+                <>Post to The Ledger — {feeDisplay}</>
               )}
             </button>
           </div>
@@ -404,6 +407,7 @@ export function MessageComposer({ address, onConfirmed }: MessageComposerProps) 
 
       {(statusMessage || currentTxHash) && (
         <div
+          role="status"
           className="mt-5 rounded-2xl border px-4 py-3 text-sm"
           style={{
             borderColor:
@@ -438,7 +442,7 @@ export function MessageComposer({ address, onConfirmed }: MessageComposerProps) 
                 href={`${LEDGER_EXPLORER_BASE_URL}/tx/${currentTxHash}`}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-1 text-xs font-medium transition-colors hover:text-white"
+                className="inline-flex min-h-11 items-center gap-1 text-xs font-medium transition-colors hover:text-white"
                 style={{ color: '#cfd4ff' }}
               >
                 View transaction

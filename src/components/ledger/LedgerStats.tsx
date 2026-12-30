@@ -4,7 +4,7 @@ import type { ReactNode } from 'react'
 import { Coins, ScrollText } from 'lucide-react'
 
 interface LedgerStatsProps {
-  messageCount?: bigint
+  messageCount: string
   userPostCount: number | null
 }
 
@@ -27,14 +27,14 @@ function StatCard({
         borderColor: 'rgba(255,255,255,0.08)',
       }}
     >
-      <div className="mb-4 flex items-center justify-between">
+      <div className="mb-4 flex items-center justify-between gap-3">
         <div
-          className="flex h-11 w-11 items-center justify-center rounded-2xl"
+          className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl"
           style={{ background: `rgba(${accent},0.12)`, color: `rgb(${accent})` }}
         >
           {icon}
         </div>
-        <span className="text-[11px] uppercase tracking-[0.14em]" style={{ color: 'rgba(240,238,245,0.4)' }}>
+        <span className="text-right text-[11px] uppercase tracking-[0.14em] text-white/70">
           {label}
         </span>
       </div>
@@ -46,19 +46,17 @@ function StatCard({
 }
 
 export function LedgerStats({ messageCount, userPostCount }: LedgerStatsProps) {
-  const totalMessages = messageCount ?? 0n
-
   return (
     <section className="grid gap-4 sm:grid-cols-2">
       <StatCard
         icon={<ScrollText size={20} />}
         label="Total messages"
-        value={totalMessages.toLocaleString()}
+        value={messageCount}
         accent="94,106,210"
       />
       <StatCard
         icon={<Coins size={20} />}
-        label="Your posts"
+        label="Your posts in loaded messages"
         value={userPostCount === null ? '—' : userPostCount.toLocaleString()}
         accent="244,114,182"
       />

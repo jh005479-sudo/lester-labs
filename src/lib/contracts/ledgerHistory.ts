@@ -1,5 +1,6 @@
 import type { Address } from 'viem'
 import { litvm } from '../../config/chains.ts'
+import { readBoundedJson } from '../httpBounds.ts'
 import {
   LEDGER_MESSAGE_POSTED_TOPIC,
   LEDGER_PAGE_SIZE,
@@ -14,6 +15,7 @@ import {
 export type { LedgerHistoryCursor, LedgerHistoryPage } from './ledgerHistoryParsing.ts'
 
 const REQUEST_TIMEOUT_MS = 6_000
+const MAX_HISTORY_BYTES = 1_048_576
 
 export function normalizeLedgerHistoryPage(
   value: unknown,
@@ -46,6 +48,7 @@ export async function fetchLedgerHistoryPage(
 
   const response = await fetch(url, {
     cache: 'no-store',
+    redirect: 'error',
     headers: { accept: 'application/json' },
     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
   })
@@ -54,5 +57,15 @@ export async function fetchLedgerHistoryPage(
     throw new Error(`Ledger history index returned HTTP ${response.status}.`)
   }
 
-  return normalizeLedgerHistoryPage(await response.json(), address)
+  const payload = await readBoundedJson(response, MAX_HISTORY_BYTES)
+  if (!payload || typeof payload !== 'object' || !('items' in payload) || !Array.isArray(payload.items)) {
+    throw new Error('Invalid Ledger history page.')
+  }
+  const page = normalizeLedgerHistoryPage(payload, address)
+  if (payload.items.length !== page.logs.length ||
+      ('next_page_params' in payload && payload.next_page_params != null && !page.nextCursor) ||
+      (cursor && page.nextCursor && LEDGER_HISTORY_CURSOR_KEYS.every((key) => page.nextCursor?.[key] === cursor[key]))) {
+    throw new Error('Invalid Ledger history page or cursor.')
+  }
+  return page
 }

@@ -7,11 +7,8 @@ import { getLatestBlockNumber, getTransactionReceipt, rpc } from '@/lib/rpcClien
 import {
   compareLedgerMessages,
   decodeLedgerLog,
-  LEDGER_HISTORY_BLOCK_WINDOW,
   LEDGER_MESSAGE_POSTED_TOPIC,
-  LEDGER_PAGE_SIZE,
   LEDGER_POLL_INTERVAL_MS,
-  padAddressTopic,
   type LedgerMessage,
   type LedgerRpcLog,
 } from '@/lib/contracts/ledger'
@@ -19,6 +16,7 @@ import {
   fetchLedgerHistoryPage,
   type LedgerHistoryCursor,
 } from '@/lib/contracts/ledgerHistory'
+import { countViewerPosts, getLedgerPollWindow } from '@/lib/ledgerPagination'
 
 type ConnectionMode = 'connecting' | 'polling'
 
@@ -29,16 +27,10 @@ interface UseLedgerFeedOptions {
   viewerAddress?: Address
 }
 
+const MAX_POLL_LOGS = 256
+
 function toBlockHex(blockNumber: number): Hex {
   return `0x${blockNumber.toString(16)}` as Hex
-}
-
-function normalizeError(error: unknown, fallback: string): string {
-  if (error instanceof Error && error.message) {
-    return error.message
-  }
-
-  return fallback
 }
 
 export function useLedgerFeed({
@@ -52,47 +44,24 @@ export function useLedgerFeed({
   const [isLoadingMore, setIsLoadingMore] = useState(false)
   const [hasMore, setHasMore] = useState(false)
   const [connectionMode, setConnectionMode] = useState<ConnectionMode>('connecting')
-  const [error, setError] = useState<string | null>(null)
-  const [userPostCount, setUserPostCount] = useState<number | null>(null)
+  const [historyError, setHistoryError] = useState<string | null>(null)
+  const [pollError, setPollError] = useState<string | null>(null)
+  const [gapNotice, setGapNotice] = useState<string | null>(null)
 
-  const initializedAddressRef = useRef<string | null>(null)
   const sessionRef = useRef(0)
-  const totalMessageCountRef = useRef<bigint | undefined>(totalMessageCount)
-  const viewerAddressRef = useRef<Address | undefined>(viewerAddress)
   const messageMapRef = useRef(new Map<string, LedgerMessage>())
-  const historyBufferRef = useRef<LedgerMessage[]>([])
-  const historyBlockCursorRef = useRef<number | null>(null)
+  // undefined starts the first page, null marks a completed archive.
   const historyIndexCursorRef = useRef<LedgerHistoryCursor | null | undefined>(undefined)
-  const historyIndexExhaustedRef = useRef(false)
-  const latestSeenBlockRef = useRef(0)
+  const lastPolledBlockRef = useRef<number | null>(null)
   const loadInFlightRef = useRef(false)
   const pollInFlightRef = useRef(false)
-  const hasLoadedInitialRef = useRef(false)
   const highlightTimeoutsRef = useRef(new Set<number>())
-  const userCountRef = useRef(0)
-
-  useEffect(() => {
-    totalMessageCountRef.current = totalMessageCount
-    viewerAddressRef.current = viewerAddress
-  }, [totalMessageCount, viewerAddress])
 
   function clearHighlights() {
     for (const timeout of highlightTimeoutsRef.current) {
       window.clearTimeout(timeout)
     }
     highlightTimeoutsRef.current.clear()
-  }
-
-  function updateHasMoreState() {
-    const totalKnown = totalMessageCountRef.current
-    const loaded = BigInt(messageMapRef.current.size + historyBufferRef.current.length)
-
-    if (totalKnown !== undefined) {
-      setHasMore(!historyIndexExhaustedRef.current && loaded < totalKnown)
-      return
-    }
-
-    setHasMore(historyBufferRef.current.length > 0 || (historyBlockCursorRef.current ?? 0) > 0)
   }
 
   function scheduleHighlightClear(messageId: string, session: number) {
@@ -115,8 +84,6 @@ export function useLedgerFeed({
     if (!incoming.length || session !== sessionRef.current) return
 
     let changed = false
-    const highlightIds: string[] = []
-
     for (const message of incoming) {
       const existing = messageMapRef.current.get(message.id)
       const nextMessage: LedgerMessage = {
@@ -127,6 +94,7 @@ export function useLedgerFeed({
 
       const didChange =
         !existing ||
+        existing.sender !== nextMessage.sender ||
         existing.text !== nextMessage.text ||
         existing.timestamp !== nextMessage.timestamp ||
         existing.txHash !== nextMessage.txHash ||
@@ -136,48 +104,58 @@ export function useLedgerFeed({
         existing.isHighlighted !== nextMessage.isHighlighted
 
       if (!didChange) continue
-
-      if (highlight && !existing && viewerAddressRef.current && message.sender.toLowerCase() === viewerAddressRef.current.toLowerCase()) {
-        userCountRef.current += 1
-        setUserPostCount(userCountRef.current)
-      }
-
       messageMapRef.current.set(message.id, nextMessage)
       changed = true
-
-      if (highlight && !existing) {
-        highlightIds.push(message.id)
-      }
-
-      if (message.blockNumber) {
-        latestSeenBlockRef.current = Math.max(latestSeenBlockRef.current, Number(message.blockNumber))
-      }
+      if (highlight && !existing) scheduleHighlightClear(message.id, session)
     }
 
-    if (!changed) {
-      updateHasMoreState()
-      return
-    }
+    if (changed) setMessages(Array.from(messageMapRef.current.values()).sort(compareLedgerMessages))
+  }
 
-    setMessages(Array.from(messageMapRef.current.values()).sort(compareLedgerMessages))
-    updateHasMoreState()
+  // A counter or RPC outage must never turn an archive read into a scan to genesis.
+  // Only advance after decoding the entire requested page, so failed reads can be retried.
+  async function loadMore() {
+    const cursor = historyIndexCursorRef.current
+    if (!initializationReady || !isValidContractAddress(address) || loadInFlightRef.current || cursor === null) return
+    const session = sessionRef.current
+    loadInFlightRef.current = true
+    setHistoryError(null)
+    if (cursor === undefined) setIsLoadingInitial(true)
+    else setIsLoadingMore(true)
 
-    for (const messageId of highlightIds) {
-      scheduleHighlightClear(messageId, session)
+    try {
+      const page = await fetchLedgerHistoryPage(address, cursor)
+      if (session !== sessionRef.current) return
+      const decoded = page.logs.map((log) => {
+        const message = decodeLedgerLog(log)
+        if (!message) throw new Error('Invalid Ledger event.')
+        return message
+      })
+      upsertMessages(decoded, false, session)
+      historyIndexCursorRef.current = page.nextCursor
+      setHasMore(page.nextCursor !== null)
+    } catch {
+      if (session === sessionRef.current) {
+        setHistoryError('We couldn’t refresh the Ledger. Try loading the messages again.')
+        setHasMore(true)
+      }
+    } finally {
+      if (session === sessionRef.current) {
+        loadInFlightRef.current = false
+        setIsLoadingInitial(false)
+        setIsLoadingMore(false)
+      }
     }
   }
 
-  async function bufferHistoryUntilPageFilled(session: number) {
-    if (historyBlockCursorRef.current === null) {
-      historyBlockCursorRef.current = await getLatestBlockNumber()
-    }
+  async function pollForNewMessages(session: number) {
+    if (pollInFlightRef.current || session !== sessionRef.current) return
+    pollInFlightRef.current = true
 
-    while (historyBufferRef.current.length < LEDGER_PAGE_SIZE && (historyBlockCursorRef.current ?? 0) > 0) {
+    try {
+      const latestBlock = await getLatestBlockNumber()
       if (session !== sessionRef.current) return
-
-      const toBlock = historyBlockCursorRef.current ?? 0
-      const fromBlock = Math.max(1, toBlock - LEDGER_HISTORY_BLOCK_WINDOW + 1)
-
+      const { fromBlock, toBlock, skippedBlocks } = getLedgerPollWindow(lastPolledBlockRef.current, latestBlock)
       const logs = await rpc<LedgerRpcLog[]>('eth_getLogs', [
         {
           address,
@@ -188,157 +166,33 @@ export function useLedgerFeed({
       ])
 
       if (session !== sessionRef.current) return
-
-      historyBlockCursorRef.current = fromBlock > 1 ? fromBlock - 1 : 0
-
-      const decoded = logs
-        .map((log) => decodeLedgerLog(log))
-        .filter((message): message is LedgerMessage => Boolean(message))
-        .sort(compareLedgerMessages)
-
-      if (decoded.length) {
-        const bufferedIds = new Set(historyBufferRef.current.map((message) => message.id))
-
-        for (const message of decoded) {
-          if (messageMapRef.current.has(message.id) || bufferedIds.has(message.id)) continue
-          historyBufferRef.current.push(message)
+      if (!Array.isArray(logs) || logs.length > MAX_POLL_LOGS) throw new Error('Invalid Ledger poll size.')
+      const decoded = logs.map((log) => {
+        const message = decodeLedgerLog(log)
+        if (log.address?.toLowerCase() !== address.toLowerCase() || !message || message.blockNumber === undefined ||
+            message.blockNumber < BigInt(fromBlock) || message.blockNumber > BigInt(toBlock)) {
+          throw new Error('Invalid Ledger poll event.')
         }
-
-        historyBufferRef.current.sort(compareLedgerMessages)
-      }
-
-      updateHasMoreState()
-    }
-  }
-
-  async function loadIndexedHistoryPage(session: number, totalKnown: bigint): Promise<LedgerMessage[]> {
-    if (historyIndexExhaustedRef.current) return []
-
-    const page = await fetchLedgerHistoryPage(address, historyIndexCursorRef.current ?? undefined)
-
-    if (session !== sessionRef.current) return []
-
-    historyIndexCursorRef.current = page.nextCursor
-    historyIndexExhaustedRef.current = page.nextCursor === null
-
-    const decoded = page.logs
-      .map((log) => decodeLedgerLog(log))
-      .filter((message): message is LedgerMessage => Boolean(message))
-      .sort(compareLedgerMessages)
-
-    const newMessageIds = new Set(
-      decoded
-        .filter((message) => !messageMapRef.current.has(message.id))
-        .map((message) => message.id),
-    )
-    const returnedCount = BigInt(
-      messageMapRef.current.size +
-      newMessageIds.size,
-    )
-
-    if (historyIndexExhaustedRef.current && returnedCount < totalKnown) {
-      const unavailable = totalKnown - returnedCount
-      setError(
-        `The public chain index returned ${returnedCount.toLocaleString()} of ${totalKnown.toLocaleString()} counter-recorded messages. ` +
-        `${unavailable.toLocaleString()} older event${unavailable === 1n ? ' is' : 's are'} currently unavailable from the provider archive.`,
-      )
-    }
-
-    return decoded
-  }
-
-  async function loadMore() {
-    if (!isValidContractAddress(address) || loadInFlightRef.current) return
-
-    const session = sessionRef.current
-    const isInitialLoad = !hasLoadedInitialRef.current
-
-    loadInFlightRef.current = true
-    setError(null)
-
-    if (isInitialLoad) {
-      setIsLoadingInitial(true)
-    } else {
-      setIsLoadingMore(true)
-    }
-
-    try {
-      const totalKnown = totalMessageCountRef.current
-      if (totalKnown === 0n) {
-        hasLoadedInitialRef.current = true
-        updateHasMoreState()
-        return
-      }
-
-      const nextBatch = totalKnown !== undefined
-        ? await loadIndexedHistoryPage(session, totalKnown)
-        : await (async () => {
-          await bufferHistoryUntilPageFilled(session)
-          if (session !== sessionRef.current) return []
-          return historyBufferRef.current.splice(0, LEDGER_PAGE_SIZE)
-        })()
-
-      if (session !== sessionRef.current) return
-
-      upsertMessages(nextBatch, false, session)
-      hasLoadedInitialRef.current = true
-      updateHasMoreState()
-    } catch (loadError) {
-      if (session === sessionRef.current) {
-        setError(normalizeError(loadError, 'Unable to load The Ledger history right now.'))
-      }
-    } finally {
-      if (session === sessionRef.current) {
-        setIsLoadingInitial(false)
-        setIsLoadingMore(false)
-      }
-      loadInFlightRef.current = false
-    }
-  }
-
-  async function pollForNewMessages(session: number) {
-    if (pollInFlightRef.current || session !== sessionRef.current) return
-
-    pollInFlightRef.current = true
-
-    try {
-      const latestBlock = await getLatestBlockNumber()
-      if (session !== sessionRef.current) return
-
-      const fromBlock = latestSeenBlockRef.current > 0
-        ? Math.max(1, latestSeenBlockRef.current - 3)
-        : Math.max(1, latestBlock - 3)
-
-      const logs = await rpc<LedgerRpcLog[]>('eth_getLogs', [
-        {
-          address,
-          topics: [LEDGER_MESSAGE_POSTED_TOPIC],
-          fromBlock: toBlockHex(fromBlock),
-          toBlock: toBlockHex(latestBlock),
-        },
-      ])
-
-      if (session !== sessionRef.current) return
-
-      const decoded = logs
-        .map((log) => decodeLedgerLog(log))
-        .filter((message): message is LedgerMessage => Boolean(message))
-        .sort(compareLedgerMessages)
+        return message
+      })
 
       upsertMessages(decoded, true, session)
-      latestSeenBlockRef.current = Math.max(latestSeenBlockRef.current, latestBlock)
-    } catch (pollError) {
-      if (session === sessionRef.current) {
-        setError(normalizeError(pollError, 'Live updates are temporarily unavailable.'))
+      // Only a successful poll moves the watermark. Receipts and archive pages may arrive out of order.
+      lastPolledBlockRef.current = toBlock
+      setPollError(null)
+      if (skippedBlocks > 0) {
+        setGapNotice(`Live updates skipped ${skippedBlocks.toLocaleString()} blocks before block ${fromBlock.toLocaleString()}. Some posts may be missing. Reload to check the latest index.`)
       }
+    } catch {
+      if (session === sessionRef.current) setPollError('Live updates are temporarily unavailable.')
     } finally {
-      pollInFlightRef.current = false
+      if (session === sessionRef.current) pollInFlightRef.current = false
     }
   }
 
   async function ingestConfirmedTransaction(txHash: Hex) {
     if (!isValidContractAddress(address)) return
-
+    const session = sessionRef.current
     try {
       const receipt = await getTransactionReceipt(txHash)
       const logs = Array.isArray(receipt?.logs) ? (receipt.logs as LedgerRpcLog[]) : []
@@ -346,152 +200,65 @@ export function useLedgerFeed({
         .filter((log) => log.address?.toLowerCase() === address.toLowerCase())
         .map((log) => decodeLedgerLog(log))
         .filter((message): message is LedgerMessage => Boolean(message))
-        .sort(compareLedgerMessages)
 
-      upsertMessages(ledgerLogs, true, sessionRef.current)
+      upsertMessages(ledgerLogs, true, session)
     } catch {
-      // Receipt-driven feed insertion is best-effort. The polling path will still recover.
+      // Receipt-driven feed insertion is best-effort and does not advance the polling window.
     }
   }
 
   useEffect(() => {
-    updateHasMoreState()
-  }, [totalMessageCount])
-
-  useEffect(() => {
-    if (!viewerAddress || !isValidContractAddress(address)) {
-      userCountRef.current = 0
-      setUserPostCount(null)
-      return
-    }
-
-    if (totalMessageCount === 0n) {
-      userCountRef.current = 0
-      setUserPostCount(0)
-      return
-    }
-
-    let cancelled = false
-
-    void (async () => {
-      try {
-        const logs = await rpc<LedgerRpcLog[]>('eth_getLogs', [
-          {
-            address,
-            topics: [LEDGER_MESSAGE_POSTED_TOPIC, padAddressTopic(viewerAddress)],
-            fromBlock: '0x1',
-            toBlock: 'latest',
-          },
-        ])
-
-        if (cancelled) return
-
-        userCountRef.current = logs.length
-        setUserPostCount(logs.length)
-      } catch {
-        if (!cancelled) {
-          setUserPostCount(null)
-        }
-      }
-    })()
-
-    return () => {
-      cancelled = true
-    }
-  }, [address, totalMessageCount, viewerAddress])
-
-  useEffect(() => {
-    if (!isValidContractAddress(address)) {
-      initializedAddressRef.current = null
-      setMessages([])
-      setIsLoadingInitial(false)
-      setIsLoadingMore(false)
-      setHasMore(false)
-      setConnectionMode('connecting')
-      setError('The Ledger contract address is not configured.')
-      return
-    }
-
-    if (!initializationReady) {
-      setIsLoadingInitial(true)
-      return
-    }
-
-    if (initializedAddressRef.current === address) {
-      return
-    }
-
-    initializedAddressRef.current = address
-    sessionRef.current += 1
-    const session = sessionRef.current
-
+    const session = ++sessionRef.current
     messageMapRef.current = new Map()
-    historyBufferRef.current = []
-    historyBlockCursorRef.current = null
     historyIndexCursorRef.current = undefined
-    historyIndexExhaustedRef.current = false
-    latestSeenBlockRef.current = 0
+    lastPolledBlockRef.current = null
     loadInFlightRef.current = false
     pollInFlightRef.current = false
-    hasLoadedInitialRef.current = false
 
-    clearHighlights()
     setMessages([])
-    setError(null)
-    setIsLoadingInitial(true)
+    setHistoryError(null)
+    setPollError(null)
+    setGapNotice(null)
     setIsLoadingMore(false)
-    setHasMore(totalMessageCount ? totalMessageCount > 0n : false)
+    setHasMore(false)
     setConnectionMode('connecting')
-
-    let pollingInterval: number | null = null
-    let disposed = false
-
-    const stopPolling = () => {
-      if (pollingInterval) {
-        window.clearInterval(pollingInterval)
-        pollingInterval = null
-      }
+    if (!isValidContractAddress(address)) {
+      setIsLoadingInitial(false)
+      setHistoryError('The Ledger contract address is not configured.')
+      return
     }
+    setIsLoadingInitial(true)
+    if (!initializationReady) return
 
-    const startPolling = () => {
-      if (disposed || pollingInterval) return
-
-      setConnectionMode('polling')
+    // History and the live feed use different providers. Neither waits on the other.
+    void loadMore()
+    setConnectionMode('polling')
+    void pollForNewMessages(session)
+    const pollingInterval = window.setInterval(() => {
       void pollForNewMessages(session)
-      pollingInterval = window.setInterval(() => {
-        void pollForNewMessages(session)
-      }, LEDGER_POLL_INTERVAL_MS)
-    }
-
-    void (async () => {
-      try {
-        latestSeenBlockRef.current = await getLatestBlockNumber()
-        historyBlockCursorRef.current = latestSeenBlockRef.current
-
-        await loadMore()
-        if (disposed || session !== sessionRef.current) return
-
-        startPolling()
-      } catch (bootError) {
-        if (disposed || session !== sessionRef.current) return
-
-        setError(normalizeError(bootError, 'Unable to initialize The Ledger feed.'))
-        setIsLoadingInitial(false)
-        startPolling()
-      }
-    })()
+    }, LEDGER_POLL_INTERVAL_MS)
 
     return () => {
-      disposed = true
-      initializedAddressRef.current = null
-      stopPolling()
+      sessionRef.current += 1
+      window.clearInterval(pollingInterval)
       clearHighlights()
-
     }
   // The transport lifecycle is keyed to the contract address and readiness gate.
   // Deliberately excluding the helper functions prevents reconnect loops on every render.
   // eslint-disable-next-line react-hooks-js/exhaustive-deps
   }, [address, initializationReady])
+
+  const returnedCount = BigInt(messages.length)
+  let archiveNotice: string | null = null
+  if (!isLoadingInitial && !hasMore && !historyError && totalMessageCount !== undefined && returnedCount < totalMessageCount) {
+    const unavailable = totalMessageCount - returnedCount
+    archiveNotice = `The public chain index returned ${returnedCount.toLocaleString()} of ${totalMessageCount.toLocaleString()} counter-recorded messages. ` +
+      `${unavailable.toLocaleString()} older event${unavailable === 1n ? ' is' : 's are'} currently unavailable from the provider archive.`
+  }
+  const userPostCount = messages.length === 0 && (isLoadingInitial || historyError || archiveNotice)
+    ? null
+    : countViewerPosts(messages, viewerAddress)
+  const error = [historyError, archiveNotice, pollError, gapNotice].filter(Boolean).join(' ') || null
 
   return {
     messages,
