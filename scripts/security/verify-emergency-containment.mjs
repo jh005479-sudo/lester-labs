@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 
 import { createHash } from "node:crypto";
-import { lstatSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { lstatSync, readdirSync, writeFileSync } from "node:fs";
+import { readRegularFile } from "./read-regular-file.mjs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -81,6 +82,7 @@ function canonicalJson(value) {
 
 function inventoryFiles(root) {
   const files = [];
+  const contents = new Map();
   function visit(directory) {
     for (const entry of readdirSync(directory, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
       const absolutePath = join(directory, entry.name);
@@ -89,9 +91,9 @@ function inventoryFiles(root) {
       if (entry.isDirectory()) {
         visit(absolutePath);
       } else if (entry.isFile()) {
-        const metadata = lstatSync(absolutePath);
-        if (metadata.size > 256_000) throw new Error(`Emergency artifact file is oversized: ${relativePath}.`);
-        const bytes = readFileSync(absolutePath);
+        if (!EXPECTED_FILES.includes(relativePath)) throw new Error("Emergency artifact must contain exactly the four reviewed static files.");
+        const bytes = readRegularFile(absolutePath, `Emergency artifact ${relativePath}`, 256_000);
+        contents.set(relativePath, bytes.toString("utf8"));
         files.push({ path: relativePath, bytes: bytes.length, sha256: sha256(bytes) });
       } else {
         throw new Error(`Emergency artifact refuses special file ${relativePath}.`);
@@ -99,7 +101,7 @@ function inventoryFiles(root) {
     }
   }
   visit(root);
-  return files.sort((left, right) => left.path.localeCompare(right.path));
+  return { files: files.sort((left, right) => left.path.localeCompare(right.path)), contents };
 }
 
 function assertHtml(html) {
@@ -189,15 +191,15 @@ export function verifyEmergencyContainment({ root = defaultRoot } = {}) {
   if (metadata.isSymbolicLink() || !metadata.isDirectory()) {
     throw new Error("Emergency artifact root must be a regular directory.");
   }
-  const files = inventoryFiles(root);
+  const { files, contents } = inventoryFiles(root);
   if (JSON.stringify(files.map(({ path }) => path)) !== JSON.stringify(EXPECTED_FILES)) {
     throw new Error("Emergency artifact must contain exactly the four reviewed static files.");
   }
-  assertHtml(readFileSync(join(root, "index.html"), "utf8"));
-  assertVercelConfiguration(JSON.parse(readFileSync(join(root, "vercel.json"), "utf8")));
-  const robots = readFileSync(join(root, "robots.txt"), "utf8");
+  assertHtml(contents.get("index.html"));
+  assertVercelConfiguration(JSON.parse(contents.get("vercel.json")));
+  const robots = contents.get("robots.txt");
   if (robots !== "User-agent: *\nDisallow: /\n") throw new Error("Emergency robots policy must disallow crawling.");
-  const security = readFileSync(join(root, ".well-known/security.txt"), "utf8");
+  const security = contents.get(".well-known/security.txt");
   if (security !== EXPECTED_SECURITY_TXT) {
     throw new Error("Emergency security.txt differs from the complete reviewed policy.");
   }

@@ -33,6 +33,7 @@ import {
   validateRouteSourceCoverageAgainstSources,
   verifyResponsePolicy,
 } from "./frontend-release-common.mjs";
+import { readRegularFile } from "./read-regular-file.mjs";
 import { assertReleaseProfile } from "./release-profiles.mjs";
 
 const repositoryRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -122,15 +123,14 @@ function walkFiles(root, { excludeBuildEphemera = false } = {}) {
       if (!entry.isFile()) {
         throw new Error(`Release inventory refuses special file ${absolutePath}.`);
       }
-      const metadata = lstatSync(absolutePath);
-      if (metadata.size > MAXIMUM_INVENTORY_FILE_BYTES) {
-        throw new Error(`Release inventory file is above the reviewed size limit: ${relativePath}.`);
+      if (files.length >= MAXIMUM_INVENTORY_FILES) {
+        throw new Error("Release inventory exceeds its reviewed file-count limit.");
       }
-      totalBytes += metadata.size;
-      if (files.length + 1 > MAXIMUM_INVENTORY_FILES || totalBytes > MAXIMUM_INVENTORY_TOTAL_BYTES) {
-        throw new Error("Release inventory exceeds its reviewed file-count or total-byte limit.");
-      }
-      const bytes = readFileSync(absolutePath);
+      const bytes = readRegularFile(
+        absolutePath, `Release inventory file ${relativePath}`,
+        Math.min(MAXIMUM_INVENTORY_FILE_BYTES, MAXIMUM_INVENTORY_TOTAL_BYTES - totalBytes),
+      );
+      totalBytes += bytes.length;
       files.push({
         relativePath,
         bytes: bytes.length,
@@ -245,11 +245,7 @@ function collectArtifactInventory(buildDirectory, publicDirectory, root) {
     .filter(({ sourcePath }) => existsSync(join(root, sourcePath)))
     .map(({ sourcePath, urlPath }) => {
       const absolutePath = join(root, sourcePath);
-      const metadata = lstatSync(absolutePath);
-      if (metadata.isSymbolicLink() || !metadata.isFile()) {
-        throw new Error(`Frontend metadata asset ${sourcePath} must be a regular file.`);
-      }
-      const contents = readFileSync(absolutePath);
+      const contents = readRegularFile(absolutePath, `Frontend metadata asset ${sourcePath}`, MAXIMUM_INVENTORY_FILE_BYTES);
       return {
         path: `source/${sourcePath}`,
         urlPath,
@@ -381,7 +377,7 @@ function collectArtifactEmbeddedOrigins(buildDirectory, publicDirectory, policy,
     const rootLabel = root === buildDirectory ? "build" : "public";
     for (const file of walkFiles(root, { excludeBuildEphemera: root === buildDirectory })) {
       if (!EMBEDDED_ORIGIN_TEXT_EXTENSIONS.test(file.relativePath)) continue;
-      const text = readFileSync(join(root, file.relativePath), "utf8");
+      const text = readInventoriedText(root, file.relativePath, file);
       const artifactPath = `${rootLabel}/${file.relativePath}`;
       const reviewed = reviewedByPath.get(embeddedOriginReviewPath(artifactPath));
       for (const origin of observeEmbeddedNetworkOrigins(text)) {
@@ -406,9 +402,17 @@ function collectArtifactEmbeddedOrigins(buildDirectory, publicDirectory, policy,
   return observed;
 }
 
+function readInventoriedText(root, path, record) {
+  const bytes = readRegularFile(join(root, path), `Inventoried file ${path}`, record.bytes);
+  if (bytes.length !== record.bytes || sha256Bytes(bytes) !== record.sha256) {
+    throw new Error(`Inventoried file changed before inspection: ${path}.`);
+  }
+  return bytes.toString("utf8");
+}
+
 function collectSourceMaterials(root) {
   return SOURCE_MATERIAL_PATHS.map((relativePath) => {
-    const bytes = readFileSync(join(root, relativePath));
+    const bytes = readRegularFile(join(root, relativePath), `Source material ${relativePath}`, MAXIMUM_INVENTORY_FILE_BYTES);
     return { path: relativePath, bytes: bytes.length, sha256: sha256Bytes(bytes) };
   }).sort((left, right) => left.path < right.path ? -1 : left.path > right.path ? 1 : 0);
 }
@@ -439,11 +443,7 @@ function collectTrackedSource(root, sourceCommit) {
   if (trackedPaths.length === 0) throw new Error("Frontend release source tree has no tracked files.");
   const files = trackedPaths.map((path) => {
     const absolutePath = join(root, path);
-    const metadata = lstatSync(absolutePath);
-    if (metadata.isSymbolicLink() || !metadata.isFile()) {
-      throw new Error(`Frontend release source tree refuses tracked non-regular file ${path}.`);
-    }
-    const bytes = readFileSync(absolutePath);
+    const bytes = readRegularFile(absolutePath, `Tracked source file ${path}`, MAXIMUM_INVENTORY_FILE_BYTES);
     return { path: toPortablePath(path), bytes: bytes.length, sha256: sha256Bytes(bytes) };
   });
   return summarizeFiles(files);
@@ -457,23 +457,8 @@ export function deriveNoServerActionsBuildKey(sourceCommit) {
   return Buffer.from(digest, "hex").toString("base64");
 }
 
-function readRegularNonSymlinkFile(path, label) {
-  let descriptor;
-  try {
-    descriptor = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
-    if (!fstatSync(descriptor).isFile()) {
-      throw new Error("not a regular file");
-    }
-    return readFileSync(descriptor);
-  } catch {
-    throw new Error(`${label} cannot be opened as a regular non-symlink file: ${path}.`);
-  } finally {
-    if (descriptor !== undefined) closeSync(descriptor);
-  }
-}
-
 function readRegularJson(path, label) {
-  const contents = readRegularNonSymlinkFile(path, label);
+  const contents = readRegularFile(path, label, MAXIMUM_INVENTORY_FILE_BYTES);
   let manifest;
   try {
     manifest = JSON.parse(contents);
@@ -487,8 +472,9 @@ function writeCanonicalJsonThroughDescriptor(path, value, label) {
   const bytes = Buffer.from(canonicalJson(value));
   let descriptor;
   try {
-    descriptor = openSync(path, constants.O_RDWR | constants.O_NOFOLLOW);
-    if (!fstatSync(descriptor).isFile()) throw new Error("not a regular file");
+    descriptor = openSync(path, constants.O_RDWR | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    const stat = fstatSync(descriptor);
+    if (!stat.isFile() || stat.nlink !== 1) throw new Error("not a singly linked regular file");
     ftruncateSync(descriptor, 0);
     const written = writeSync(descriptor, bytes, 0, bytes.length, 0);
     if (written !== bytes.length) throw new Error("short write");
@@ -638,7 +624,7 @@ function assertNoServerActions(root, sourceTree, buildDirectory, sourceCommit) {
   const serverDirective = /["']use[\t ]+server["']/u;
   const serverActionSources = sourceTree.files
     .filter(({ path }) => sourcePattern.test(path))
-    .filter(({ path }) => serverDirective.test(readFileSync(join(root, path), "utf8")))
+    .filter((file) => serverDirective.test(readInventoriedText(root, file.path, file)))
     .map(({ path }) => path);
   if (serverActionSources.length > 0) {
     throw new Error(
@@ -648,7 +634,7 @@ function assertNoServerActions(root, sourceTree, buildDirectory, sourceCommit) {
   const previewSourcePattern = /\b(?:draftMode|setPreviewData|clearPreviewData|previewData)\b/u;
   const previewSources = sourceTree.files
     .filter(({ path }) => sourcePattern.test(path))
-    .filter(({ path }) => previewSourcePattern.test(readFileSync(join(root, path), "utf8")))
+    .filter((file) => previewSourcePattern.test(readInventoriedText(root, file.path, file)))
     .map(({ path }) => path);
   if (previewSources.length > 0) {
     throw new Error(
@@ -664,11 +650,7 @@ function assertNoServerActions(root, sourceTree, buildDirectory, sourceCommit) {
 
 function readBuildId(buildDirectory, sourceCommit) {
   const buildIdPath = join(buildDirectory, "BUILD_ID");
-  const metadata = lstatSync(buildIdPath);
-  if (metadata.isSymbolicLink() || !metadata.isFile()) {
-    throw new Error("The Next.js build omits a regular BUILD_ID file.");
-  }
-  const buildId = readFileSync(buildIdPath, "utf8").trim();
+  const buildId = readRegularFile(buildIdPath, "Next.js BUILD_ID", 256).toString("utf8").trim();
   if (buildId !== sourceCommit) {
     throw new Error(`Next.js BUILD_ID is ${JSON.stringify(buildId)}; expected source commit ${sourceCommit}.`);
   }
@@ -1007,16 +989,11 @@ function sbomRecord(sbomPath) {
 }
 
 function deploymentArtifactRecord(archivePath, payloadInventoryPath) {
-  const metadata = lstatSync(archivePath);
-  if (metadata.isSymbolicLink() || !metadata.isFile() || metadata.size <= 0) {
-    throw new Error("The deployable frontend archive must be a non-empty regular file.");
-  }
-  if (metadata.size > MAXIMUM_INVENTORY_TOTAL_BYTES) {
-    throw new Error("The deployable frontend archive exceeds the reviewed size limit.");
-  }
   const payloadInventory = readJson(payloadInventoryPath);
   validateInventorySummary(payloadInventory, FILE_KEYS, "Deployable payload inventory", "path");
-  const archiveBytes = readFileSync(archivePath);
+  const archiveBytes = readRegularFile(
+    archivePath, "Deployable frontend archive", MAXIMUM_INVENTORY_TOTAL_BYTES, { minimumBytes: 1 },
+  );
   return {
     format: "application/vnd.lester-labs.next-standalone.tar",
     archiveBytes: archiveBytes.length,

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { lstatSync, readFileSync } from 'node:fs'
+import { readRegularFile } from './read-regular-file.mjs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -201,11 +201,7 @@ function verifyRedactedEvidenceBundle(filePath, value, digests) {
 
   let bundleSource
   try {
-    const bundleStat = lstatSync(bundlePath)
-    if (!bundleStat.isFile() || bundleStat.isSymbolicLink()) {
-      throw new Error('not a regular file')
-    }
-    bundleSource = readFileSync(bundlePath)
+    bundleSource = readRegularFile(bundlePath, 'Redacted evidence bundle', 16 * 1024 * 1024)
   } catch {
     throw new Error(`The redacted evidence bundle is missing or not a regular file: ${value.redactedEvidenceBundlePath}.`)
   }
@@ -265,7 +261,7 @@ export function verifyControlPlaneRecoveryEvidence(
   filePath = defaultEvidencePath,
   { requireReviewed = false, now = new Date() } = {},
 ) {
-  const value = JSON.parse(readFileSync(filePath, 'utf8'))
+  const value = JSON.parse(readRegularFile(filePath, 'Recovery inventory', 16 * 1024 * 1024).toString('utf8'))
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     throw new Error('The control-plane recovery evidence must be a JSON object.')
   }

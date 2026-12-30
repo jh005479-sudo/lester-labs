@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 
 import { createHash } from "node:crypto";
-import { lstatSync, readFileSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
+import { readRegularFile as readBoundedRegularFile } from "./read-regular-file.mjs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -137,15 +138,8 @@ function assertCanonicalTimestamp(value, label) {
   return value;
 }
 
-function readRegularFile(path, label, maximumBytes, { nonempty = true } = {}) {
-  const metadata = lstatSync(path);
-  if (metadata.isSymbolicLink() || !metadata.isFile()) {
-    throw new Error(`${label} must be a regular file, not a symlink or special file.`);
-  }
-  if ((nonempty && metadata.size === 0) || metadata.size > maximumBytes) {
-    throw new Error(`${label} is empty or exceeds its reviewed byte limit.`);
-  }
-  return readFileSync(path);
+function readRegularFile(path, label, maximumBytes) {
+  return readBoundedRegularFile(path, label, maximumBytes, { minimumBytes: 1 });
 }
 
 function readCanonicalJsonFile(path, label, maximumBytes = PROVENANCE_BYTE_LIMIT) {

@@ -1,9 +1,12 @@
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import {
-  chmodSync,
+  closeSync,
   existsSync,
+  fchmodSync,
+  fsyncSync,
   lstatSync,
+  openSync,
   readdirSync,
   readFileSync,
   readlinkSync,
@@ -766,8 +769,16 @@ const attestation = {
 };
 
 const serialized = `${JSON.stringify(attestation, null, 2)}\n`;
-writeFileSync(outputPath, serialized, { encoding: "utf8", flag: "wx", mode: 0o444 });
-chmodSync(outputPath, 0o444);
+// Exclusive creation is authoritative even if the path appeared during the build.
+// Keep permission changes on the created inode rather than resolving its name again.
+const outputDescriptor = openSync(outputPath, "wx", 0o444);
+try {
+  writeFileSync(outputDescriptor, serialized, "utf8");
+  fchmodSync(outputDescriptor, 0o444);
+  fsyncSync(outputDescriptor);
+} finally {
+  closeSync(outputDescriptor);
+}
 console.log(`Wrote external read-only build attestation: ${outputPath}`);
 console.log(`Attestation SHA-256: ${sha256(serialized)}`);
 console.log(`Source commit: ${sourceCommit}`);
