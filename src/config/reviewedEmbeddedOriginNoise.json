@@ -2001,9 +2001,9 @@
       ]
     },
     {
-      "path": "build/static/chunks/4442-{content-hash}.js",
+      "path": "build/static/chunks/4911-{content-hash}.js",
       "origins": [
-        "https://viem.sh"
+        "https://4byte.sourcify.dev"
       ]
     },
     {
@@ -2048,9 +2048,9 @@
       ]
     },
     {
-      "path": "build/static/chunks/9655-{content-hash}.js",
+      "path": "build/static/chunks/9922-{content-hash}.js",
       "origins": [
-        "https://4byte.sourcify.dev"
+        "https://viem.sh"
       ]
     },
     {
@@ -2089,7 +2089,7 @@
       ]
     },
     {
-      "path": "build/static/css/fb7b08cc758f3419.css",
+      "path": "build/static/css/c761d0e5bc650796.css",
       "origins": [
         "https://tailwindcss.com"
       ]
