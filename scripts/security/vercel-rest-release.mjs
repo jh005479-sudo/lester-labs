@@ -18,6 +18,7 @@ import {
 } from "./frontend-release-common.mjs";
 import {
   assertReleaseProfile,
+  PRODUCTION_DOMAINS,
   promotedApiAliasesForReleaseProfile,
   PUBLIC_TESTNET_VERCEL_TARGET,
   releaseProfileForVerification,
@@ -48,6 +49,7 @@ const REVIEWED_REPOSITORY = "jh005479-sudo/lester-labs";
 const REVIEWED_REF = "refs/heads/main";
 const REVIEWED_PROMOTION_WORKFLOW = ".github/workflows/vercel-production-release.yml";
 const REVIEWED_PROMOTION_ENVIRONMENT = "frontend-production-promotion";
+const DISPOSABLE_PROJECT_ID = "prj_sUhxc4VDzA9cWn2rv7gr1cwJOo6K";
 const REVIEWED_STAGED_PROVIDER_ALIASES = Object.freeze({
   [PUBLIC_TESTNET_VERCEL_TARGET.projectId]: Object.freeze({
     teamId: PUBLIC_TESTNET_VERCEL_TARGET.teamId,
@@ -55,7 +57,7 @@ const REVIEWED_STAGED_PROVIDER_ALIASES = Object.freeze({
     allowExactReadyStagedAssignmentForReleaseProfile: "public-testnet-immutable",
     aliases: PUBLIC_TESTNET_VERCEL_TARGET.promotedApiAliases,
   }),
-  "prj_sUhxc4VDzA9cWn2rv7gr1cwJOo6K": Object.freeze({
+  [DISPOSABLE_PROJECT_ID]: Object.freeze({
     teamId: "team_vnMG4DPuSLlOs9bEi7QcRjhx",
     projectName: "lester-labs-release-canary",
     allowExactReadyStagedAssignment: true,
@@ -907,7 +909,49 @@ function reviewedStagedProviderAliases(target) {
   return reviewed;
 }
 
-function assertNoProductionAliases(deployment, target) {
+// v13 can finish the aliasing step with an empty list. Never infer routing
+// from that flag alone. Only the two reviewed public testnet targets may
+// supply an independent deployment alias inventory in this state.
+function requiresRoutingProof(deployment, target) {
+  return target.releaseProfile === "public-testnet-immutable" &&
+    reviewedStagedProviderAliases(target) !== undefined &&
+    deployment.readyState === "READY" && deployment.readySubstate === "STAGED" &&
+    deployment.aliasAssigned === true &&
+    (Array.isArray(deployment.alias) || Array.isArray(deployment.aliases)) &&
+    normalizeAliases(deployment).length === 0;
+}
+
+function expectedRoutingProof(target, deploymentId, priorDeploymentId) {
+  const domains = target.projectId === PUBLIC_TESTNET_VERCEL_TARGET.projectId
+    ? PRODUCTION_DOMAINS.map((alias) => ({ alias, projectId: target.projectId, deploymentId: priorDeploymentId }))
+    : [];
+  return { deploymentId, aliases: [], priorDeploymentId, domains };
+}
+
+async function readRoutingProof(api, target, deployment, priorDeploymentId) {
+  if (!requiresRoutingProof(deployment, target)) return undefined;
+  if (priorDeploymentId === deployment.id) throw new Error("The staged ID is already current.");
+  const { teamId, projectId } = target;
+  const inventory = await api.request("GET", `/v2/deployments/${encodeURIComponent(deployment.id)}/aliases`, { teamId });
+  if (!Array.isArray(inventory?.aliases) || inventory.aliases.length !== 0 || inventory.pagination?.next != null) {
+    throw new Error("Vercel did not confirm an empty staged deployment alias inventory.");
+  }
+  const proof = expectedRoutingProof(target, deployment.id, priorDeploymentId);
+  for (const expected of proof.domains) {
+    const record = await api.request("GET", `/v4/aliases/${expected.alias}?projectId=${encodeURIComponent(projectId)}`, { teamId });
+    if (record?.alias !== expected.alias || record.projectId !== projectId ||
+        record.deploymentId !== priorDeploymentId ||
+        (record.deployment?.id != null && record.deployment.id !== priorDeploymentId)) {
+      const reason = record?.deploymentId == null ? "missing deployment ID" : "binding mismatch";
+      throw new Error(`Vercel did not confirm ${expected.alias} on the exact prior deployment (${reason}).`);
+    }
+  }
+  const prior = await preflight(api, target, { expectedCurrentDeploymentId: priorDeploymentId });
+  if (proof.domains.length) assertCurrentProductionDeployment(prior.currentDeployment, target);
+  return proof;
+}
+
+function assertNoProductionAliases(deployment, target, routingProof, priorDeploymentId) {
   const aliases = normalizeAliases(deployment);
   const immutableDeploymentHost = new URL(deploymentUrl(deployment)).hostname;
   const reviewed = reviewedStagedProviderAliases(target);
@@ -936,12 +980,19 @@ function assertNoProductionAliases(deployment, target) {
     aliases.length === reviewedProviderAliases.length &&
     aliases.every((alias, index) => alias === reviewedProviderAliases[index])
   );
-  if (deployment.aliasAssigned !== false && !exactReviewedAssignment) {
+  if (routingProof !== undefined) {
+    if (!requiresRoutingProof(deployment, target) ||
+        canonicalJson(routingProof) !== canonicalJson(expectedRoutingProof(target, deployment.id, priorDeploymentId))) {
+      throw new Error("The staged deployment routing proof does not match the reviewed target and prior ID.");
+    }
+  } else if (deployment.aliasAssigned !== false && !exactReviewedAssignment) {
     throw new Error(
       `The staged deployment unexpectedly has aliases assigned: ${canonicalJson({
         deploymentUrl: deploymentUrl(deployment),
         readyState: deployment?.readyState,
         readySubstate: deployment?.readySubstate,
+        assignmentFlag: typeof deployment.aliasAssigned === "boolean" ? deployment.aliasAssigned : typeof deployment.aliasAssigned,
+        hasAliasArray: Array.isArray(deployment.alias) || Array.isArray(deployment.aliases),
         aliases: normalizeAliases(deployment),
       }).trim()}`,
     );
@@ -1018,7 +1069,7 @@ async function sleep(milliseconds) {
   await new Promise((resolvePromise) => setTimeout(resolvePromise, milliseconds));
 }
 
-async function pollStagedDeployment(api, target, deploymentId, {
+async function pollStagedDeployment(api, target, deploymentId, priorDeploymentId, {
   maxPollAttempts,
   pollIntervalMs,
   delay,
@@ -1026,7 +1077,8 @@ async function pollStagedDeployment(api, target, deploymentId, {
   for (let attempt = 0; attempt < maxPollAttempts; attempt += 1) {
     const deployment = await getDeployment(api, target, deploymentId);
     validateDeploymentIdentity(deployment, { projectId: target.projectId, deploymentId });
-    const aliases = assertNoProductionAliases(deployment, target);
+    const routingProof = await readRoutingProof(api, target, deployment, priorDeploymentId);
+    const aliases = assertNoProductionAliases(deployment, target, routingProof, priorDeploymentId);
     if (["ERROR", "CANCELED"].includes(deployment.readyState)) {
       throw new Error(`The staged Vercel deployment entered terminal state ${deployment.readyState}.`);
     }
@@ -1034,7 +1086,7 @@ async function pollStagedDeployment(api, target, deploymentId, {
       if (deployment.readySubstate !== "STAGED") {
         throw new Error("A READY Vercel deployment is not in the required STAGED substate.");
       }
-      return { deployment, aliases };
+      return { deployment, aliases, routingProof };
     }
     if (attempt + 1 < maxPollAttempts) await delay(pollIntervalMs);
   }
@@ -1216,12 +1268,13 @@ function stageEvidencePayload(
   rollbackDisposition,
   deployment,
   aliases,
+  routingProof,
   stagedAt,
   workflow,
 ) {
   return {
     kind: "lester-labs-vercel-stage-evidence",
-    schemaVersion: 4,
+    schemaVersion: routingProof ? 5 : 4,
     status: "STAGED",
     artifactKind: prepared.artifactKind,
     stagedAt,
@@ -1246,6 +1299,7 @@ function stageEvidencePayload(
       readySubstate: "STAGED",
       aliasAssigned: deployment.aliasAssigned,
       aliases,
+      ...(routingProof ? { routingProof } : {}),
     },
     priorDeploymentId,
     rollbackDisposition,
@@ -1294,6 +1348,7 @@ async function reconcileAmbiguousStageCreate(api, target, metadata, controls) {
 }
 
 async function deleteExactNoncurrentDeployment(api, target, deploymentId, priorDeploymentId) {
+  if (deploymentId === priorDeploymentId) throw new Error("Refusing to delete the prior deployment.");
   const project = await getProject(api, target);
   const current = validateProject(project, target);
   if (current !== priorDeploymentId) {
@@ -1341,6 +1396,7 @@ export async function stageVercelRelease({
     projectName: assertIdentifier(projectName, PROJECT_NAME_PATTERN, "Vercel project name"),
     releaseProfile,
   };
+  if (projectId === DISPOSABLE_PROJECT_ID) throw new Error("The disposable project cannot receive a production stage.");
   const workflow = {
     repository: REVIEWED_REPOSITORY,
     ref: REVIEWED_REF,
@@ -1446,6 +1502,7 @@ export async function stageVercelRelease({
       }
     }
     createdDeploymentId = assertIdentifier(created?.id, DEPLOYMENT_ID_PATTERN, "Created Vercel deployment ID");
+    if (createdDeploymentId === priorDeploymentId) throw new Error("Vercel returned the prior deployment ID.");
     if (created.projectId !== projectId || created.target !== "production") {
       throw new Error("Vercel created a deployment outside the reviewed project or target.");
     }
@@ -1456,10 +1513,11 @@ export async function stageVercelRelease({
     // exact project-bound provider-metadata allow-list. Vercel can report
     // aliasAssigned=true for those system hostnames even though
     // autoAssignCustomDomains=false and neither reviewed custom domain is routed.
-    const { deployment, aliases } = await pollStagedDeployment(
+    const { deployment, aliases, routingProof } = await pollStagedDeployment(
       api,
       target,
       createdDeploymentId,
+      priorDeploymentId,
       controls,
     );
     await preflight(api, target, { expectedCurrentDeploymentId: priorDeploymentId });
@@ -1477,12 +1535,13 @@ export async function stageVercelRelease({
       rollbackDisposition,
       deployment,
       aliases,
+      routingProof,
       stagedAt,
       workflow,
     );
     return { ...payload, evidenceSha256: sha256Canonical(payload) };
   } catch (operationError) {
-    if (createdDeploymentId) {
+    if (createdDeploymentId && createdDeploymentId !== priorDeploymentId) {
       try {
         await deleteExactNoncurrentDeployment(api, target, createdDeploymentId, priorDeploymentId);
       } catch (cleanupError) {
@@ -1717,6 +1776,7 @@ async function routeCanaryProject(api, target, endpoint, fromDeploymentId, toDep
 }
 
 async function cleanFailedCanaryStage(api, target, stagedDeploymentId, rollbackDeploymentId, controls) {
+  if (stagedDeploymentId === rollbackDeploymentId) throw new Error("Refusing to delete the canary rollback deployment.");
   const project = await getProject(api, target);
   const current = validateProject(project, target);
   if (current === stagedDeploymentId) {
@@ -1769,9 +1829,12 @@ export async function runProviderCanary({
     teamId: assertIdentifier(teamId, TEAM_ID_PATTERN, "Vercel canary team ID"),
     projectId: assertIdentifier(projectId, PROJECT_ID_PATTERN, "Vercel canary project ID"),
     projectName: assertIdentifier(projectName, PROJECT_NAME_PATTERN, "Vercel canary project name"),
+    releaseProfile,
   };
   assertIdentifier(productionProjectId, PROJECT_ID_PATTERN, "Vercel production project ID");
-  if (projectId === productionProjectId) throw new Error("Provider canaries must use a distinct disposable project.");
+  if (projectId === productionProjectId || projectId === PUBLIC_TESTNET_VERCEL_TARGET.projectId) {
+    throw new Error("Provider canaries must use a distinct disposable project.");
+  }
   const workflow = {
     repository: REVIEWED_REPOSITORY,
     ref: REVIEWED_REF,
@@ -1822,17 +1885,26 @@ export async function runProviderCanary({
       DEPLOYMENT_ID_PATTERN,
       "Created Vercel deployment ID",
     );
+    if (stagedDeploymentId === rollbackDeploymentId) throw new Error("Vercel returned the canary rollback ID.");
     if (created.projectId !== target.projectId || created.target !== "production") {
       throw new Error("Vercel created a deployment outside the reviewed canary project or target.");
     }
     // Creation responses may describe the immutable per-deployment URL as an
     // alias. The authoritative deployment read below accepts only the exact
     // reviewed READY/STAGED provider-system-hostname state before probing.
-    const { deployment: staged } = await pollStagedDeployment(api, target, stagedDeploymentId, controls);
+    const { deployment: staged, routingProof } = await pollStagedDeployment(api, target, stagedDeploymentId, rollbackDeploymentId, controls);
     await preflight(api, target, { expectedCurrentDeploymentId: rollbackDeploymentId });
     stagedHttpSha256 = await verifyCanaryHttp(staged, prepared, publicFetchImpl, trustedProbeHeaders);
+    if (routingProof) {
+      const fresh = await getDeployment(api, target, stagedDeploymentId);
+      validateDeploymentIdentity(fresh, { projectId, deploymentId: stagedDeploymentId });
+      const latest = await readRoutingProof(api, target, fresh, rollbackDeploymentId);
+      if (!latest || canonicalJson(latest) !== canonicalJson(routingProof)) {
+        throw new Error("The canary routing proof changed before promotion.");
+      }
+    }
   } catch (operationError) {
-    if (stagedDeploymentId) {
+    if (stagedDeploymentId && stagedDeploymentId !== rollbackDeploymentId) {
       try {
         await cleanFailedCanaryStage(api, target, stagedDeploymentId, rollbackDeploymentId, controls);
       } catch (cleanupError) {
@@ -1944,7 +2016,7 @@ export function validateStageEvidence(value) {
   ], "Vercel stage evidence");
   if (
     value.kind !== "lester-labs-vercel-stage-evidence" ||
-    value.schemaVersion !== 4 ||
+    ![4, 5].includes(value.schemaVersion) ||
     value.status !== "STAGED" ||
     !["emergency-static", "next-standalone-container"].includes(value.artifactKind)
   ) throw new Error("The Vercel stage evidence kind, schema, status, or artifact kind is unsupported.");
@@ -2062,6 +2134,7 @@ export function validateStageEvidence(value) {
   ) throw new Error("Stage workflow identity is invalid.");
   assertExactKeys(value.deployment, [
     "id", "url", "target", "readyState", "readySubstate", "aliasAssigned", "aliases",
+    ...(value.schemaVersion === 5 ? ["routingProof"] : []),
   ], "Stage deployment");
   assertIdentifier(value.deployment.id, DEPLOYMENT_ID_PATTERN, "Stage deployment ID");
   deploymentUrl(value.deployment);
@@ -2078,7 +2151,9 @@ export function validateStageEvidence(value) {
     typeof value.deployment.aliasAssigned !== "boolean" ||
     !Array.isArray(value.deployment.aliases)
   ) throw new Error("Stage deployment is not a custom-domain-free READY/STAGED production build.");
-  assertNoProductionAliases(value.deployment, stagedTarget);
+  if (value.schemaVersion === 5 && (stagedTarget.projectId !== PUBLIC_TESTNET_VERCEL_TARGET.projectId ||
+      !value.deployment.routingProof)) throw new Error("Missing or misbound stage routing proof.");
+  assertNoProductionAliases(value.deployment, stagedTarget, value.deployment.routingProof, value.priorDeploymentId);
   assertIdentifier(value.priorDeploymentId, DEPLOYMENT_ID_PATTERN, "Stage prior deployment ID");
   if (value.priorDeploymentId === value.deployment.id) {
     throw new Error("The staged and prior deployment IDs must differ.");
@@ -2480,7 +2555,11 @@ export async function promoteVercelRelease({
   if (staged.readyState !== "READY" || staged.readySubstate !== "STAGED") {
     throw new Error("The exact approved deployment is no longer READY/STAGED.");
   }
-  assertNoProductionAliases(staged, target);
+  const latestProof = await readRoutingProof(api, target, staged, stage.priorDeploymentId);
+  assertNoProductionAliases(staged, target, latestProof, stage.priorDeploymentId);
+  if (canonicalJson(latestProof ?? null) !== canonicalJson(stage.deployment.routingProof ?? null)) {
+    throw new Error("The stage routing proof changed before promotion.");
+  }
   const controls = {
     maxPollAttempts,
     pollIntervalMs,

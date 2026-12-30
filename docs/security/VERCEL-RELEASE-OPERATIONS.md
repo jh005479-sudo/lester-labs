@@ -41,10 +41,10 @@ bytes, closes the preflight/upload race by re-reading the current deployment,
 and requires the new deployment to be `READY/STAGED`, alias-free, and identified
 by one immutable `dpl_` ID and `.vercel.app` URL.
 
-The sole public-testnet exception is bound in code to team
+The public-testnet production target is bound in code to team
 `team_vnMG4DPuSLlOs9bEi7QcRjhx`, project
 `prj_dbAIzvnFWLzxkt2dpphAWbserIG7`, project name `lester-labs`, and profile
-`public-testnet-immutable`. Vercel may report `aliasAssigned: true` only when the
+`public-testnet-immutable`. The original schema 4 path accepts `aliasAssigned: true` only when the
 raw `READY/STAGED` alias array is exactly
 `lester-labs-jh005479-8603-lester-labs.vercel.app` and
 `lester-labs-lester-labs.vercel.app`. The promoted API state must retain exactly
@@ -54,6 +54,31 @@ remain absent throughout staging and are proven separately after promotion by
 credential-free served-artifact parity. `autoAssignCustomDomains === false`
 remains mandatory. This exception does not apply to the
 `production-separated-authority` profile.
+
+### Independent routing checks for an empty alias list
+
+On 30 December 2026 disposable runs [52832782731](https://github.com/jh005479-sudo/lester-labs/actions/runs/52832782731),
+[52833029362](https://github.com/jh005479-sudo/lester-labs/actions/runs/52833029362) and
+[52833324939](https://github.com/jh005479-sudo/lester-labs/actions/runs/52833324939)
+stopped at READY/STAGED with no hostnames in the diagnostic output. The old
+diagnostic did not preserve the type of the assignment flag. It cannot prove
+that the staged deployment had no routes.
+
+For an explicit empty list with the boolean assignment flag set to true, the
+adapter requires independent evidence before proceeding. This applies only to
+the exact disposable and public projects on `public-testnet-immutable`. The
+[deployment alias inventory](https://vercel.com/docs/rest-api/aliases/list-deployment-aliases)
+must be empty and complete. The recorded prior ID must still be current and
+READY with automatic domain assignment off. For the public project the
+[alias records](https://vercel.com/docs/rest-api/aliases/get-an-alias) for the
+apex and www must both name that project and the prior ID. The prior deployment
+must also retain the reviewed provider hostname pair.
+
+The public stage signs these bindings in schema 5. The adapter checks them
+again immediately before promotion. The disposable check repeats after HTTP
+probes. Missing or inconsistent evidence stops the operation. The exact
+promoted hostname checks, public response comparisons and rollback rules
+remain in force.
 
 Promotion treats a lost API response or failed confirmation as an ambiguous
 provider mutation. The adapter re-reads the project and accepts only the exact
