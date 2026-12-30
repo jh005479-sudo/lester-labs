@@ -26,7 +26,7 @@ import {
   assertReleaseProfile,
   assertVerificationProfile,
   assertVantageId,
-  promotedApiAliasesForReleaseProfile,
+  matchesPromotedRouting,
   releaseProfileForVerification,
   vantageIdsForVerification,
 } from "./release-profiles.mjs";
@@ -255,7 +255,7 @@ function validateFrontendPromotionEvidence(value, {
   ], "Frontend promotion evidence");
   if (
     value.kind !== "lester-labs-vercel-promotion-evidence" ||
-    value.schemaVersion !== 3 ||
+    ![3, 4].includes(value.schemaVersion) ||
     value.status !== "CURRENT" ||
     !["DIRECT", "RECOVERED_AFTER_AMBIGUOUS_RESPONSE"].includes(value.confirmation) ||
     value.artifactKind !== "next-standalone-container" ||
@@ -284,6 +284,7 @@ function validateFrontendPromotionEvidence(value, {
   ) throw new Error("Frontend promotion project identity or domain-assignment policy is invalid.");
   assertExactKeys(value.deployment, [
     "id", "url", "target", "readyState", "readySubstate", "aliasAssigned", "aliases",
+    ...(value.schemaVersion === 4 ? ["routingProof"] : []),
   ], "Frontend promoted deployment");
   let deploymentUrl;
   try {
@@ -305,9 +306,7 @@ function validateFrontendPromotionEvidence(value, {
     value.deployment.readyState !== "READY" ||
     value.deployment.readySubstate !== "PROMOTED" ||
     value.deployment.aliasAssigned !== true ||
-    canonicalJson(value.deployment.aliases) !== canonicalJson(
-      promotedApiAliasesForReleaseProfile(value.releaseProfile, value.project),
-    )
+    !matchesPromotedRouting(value)
   ) throw new Error("Frontend promotion does not bind the exact current production aliases.");
   if (
     !/^dpl_[A-Za-z0-9]{8,96}$/u.test(value.priorDeploymentId ?? "") ||

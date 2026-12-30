@@ -1,3 +1,5 @@
+import { canonicalJson } from "./frontend-release-common.mjs";
+
 export const RELEASE_PROFILES = Object.freeze({
   PRODUCTION: "production-separated-authority",
   PUBLIC_TESTNET: "public-testnet-immutable",
@@ -84,4 +86,26 @@ export function promotedApiAliasesForReleaseProfile(releaseProfile, project) {
     project?.name !== PUBLIC_TESTNET_VERCEL_TARGET.projectName
   ) throw new Error("Public-testnet promoted aliases are bound to a different Vercel target.");
   return PUBLIC_TESTNET_VERCEL_TARGET.promotedApiAliases;
+}
+
+// Older deployments include the provider pair in the deployment summary.
+// With an empty summary, preserve it and require an independently verified
+// inventory plus the individual public domain records in signed evidence.
+export function matchesPromotedRouting({ schemaVersion, releaseProfile, project, deployment }) {
+  const expected = promotedApiAliasesForReleaseProfile(releaseProfile, project);
+  if (schemaVersion === 3) {
+    return !Object.hasOwn(deployment, "routingProof") &&
+      canonicalJson(deployment.aliases) === canonicalJson(expected);
+  }
+  if (schemaVersion !== 4 || releaseProfile !== RELEASE_PROFILES.PUBLIC_TESTNET ||
+      deployment.aliasAssigned !== true || deployment.readyState !== "READY" ||
+      deployment.readySubstate !== "PROMOTED" || deployment.target !== "production" ||
+      !Array.isArray(deployment.aliases) || deployment.aliases.length !== 0) return false;
+  const { id, routingProof } = deployment;
+  const aliases = routingProof?.aliases;
+  const allowed = new Set([...PRODUCTION_DOMAINS, ...expected, "lester-labs-psi.vercel.app"]);
+  if (!Array.isArray(aliases) || !PRODUCTION_DOMAINS.every((host) => aliases.includes(host)) ||
+      aliases.some((name, i) => !allowed.has(name) || (i > 0 && name <= aliases[i - 1]))) return false;
+  const domains = PRODUCTION_DOMAINS.map((alias) => ({ alias, projectId: project.projectId, deploymentId: id }));
+  return canonicalJson(routingProof) === canonicalJson({ deploymentId: id, aliases, domains });
 }

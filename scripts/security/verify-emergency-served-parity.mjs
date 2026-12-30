@@ -17,7 +17,7 @@ import {
   assertReleaseProfile,
   assertVerificationProfile,
   assertVantageId,
-  promotedApiAliasesForReleaseProfile,
+  matchesPromotedRouting,
   releaseProfileForVerification,
   vantageIdsForVerification,
 } from "./release-profiles.mjs";
@@ -594,7 +594,7 @@ function validateEmergencyPromotionEvidence(value, expectedSourceCommit) {
   ], "Emergency promotion evidence");
   if (
     value.kind !== "lester-labs-vercel-promotion-evidence" ||
-    value.schemaVersion !== 3 ||
+    ![3, 4].includes(value.schemaVersion) ||
     value.status !== "CURRENT" ||
     !["DIRECT", "RECOVERED_AFTER_AMBIGUOUS_RESPONSE"].includes(value.confirmation) ||
     value.artifactKind !== "emergency-static" ||
@@ -628,6 +628,7 @@ function validateEmergencyPromotionEvidence(value, expectedSourceCommit) {
   }
   assertExactKeys(value.deployment, [
     "id", "url", "target", "readyState", "readySubstate", "aliasAssigned", "aliases",
+    ...(value.schemaVersion === 4 ? ["routingProof"] : []),
   ], "Emergency promoted deployment");
   let deploymentUrl;
   try {
@@ -650,9 +651,7 @@ function validateEmergencyPromotionEvidence(value, expectedSourceCommit) {
     value.deployment.readySubstate !== "PROMOTED" ||
     value.deployment.aliasAssigned !== true ||
     !Array.isArray(value.deployment.aliases) ||
-    canonicalJson(value.deployment.aliases) !== canonicalJson(
-      promotedApiAliasesForReleaseProfile(value.releaseProfile, value.project),
-    )
+    !matchesPromotedRouting(value)
   ) throw new Error("Emergency promotion evidence does not bind both current production aliases.");
   if (!/^dpl_[A-Za-z0-9]{8,96}$/u.test(value.priorDeploymentId) || value.priorDeploymentId === value.deployment.id) {
     throw new Error("Emergency promotion prior deployment identity is invalid.");

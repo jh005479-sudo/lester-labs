@@ -18,6 +18,7 @@ import {
 } from "./frontend-release-common.mjs";
 import {
   assertReleaseProfile,
+  matchesPromotedRouting,
   PRODUCTION_DOMAINS,
   promotedApiAliasesForReleaseProfile,
   PUBLIC_TESTNET_VERCEL_TARGET,
@@ -947,7 +948,7 @@ async function readRoutingProof(api, target, deployment, priorDeploymentId) {
     }
   }
   const prior = await preflight(api, target, { expectedCurrentDeploymentId: priorDeploymentId });
-  if (proof.domains.length) assertCurrentProductionDeployment(prior.currentDeployment, target);
+  if (proof.domains.length) await confirmCurrentRouting(api, prior.currentDeployment, target);
   return proof;
 }
 
@@ -1008,12 +1009,40 @@ function promotedAliasesForTarget(target) {
   });
 }
 
-function assertCurrentProductionDeployment(deployment, target) {
+async function confirmCurrentRouting(api, deployment, target) {
   if (deployment.aliasAssigned !== true) {
     throw new Error("The promoted deployment is not marked as alias-assigned.");
   }
   const aliases = normalizeAliases(deployment);
   const expectedAliases = promotedAliasesForTarget(target);
+  if (aliases.length === 0 && target.releaseProfile === "public-testnet-immutable" &&
+      deployment.readyState === "READY" && deployment.readySubstate === "PROMOTED" &&
+      (Array.isArray(deployment.alias) || Array.isArray(deployment.aliases))) {
+    const { teamId, projectId, projectName: name } = target;
+    const deploymentId = deployment.id;
+    const list = await api.request("GET", `/v2/deployments/${encodeURIComponent(deploymentId)}/aliases`, { teamId });
+    if (!Array.isArray(list?.aliases) || list.pagination?.next != null ||
+        list.aliases.some((item) => typeof item?.alias !== "string" ||
+          (item.deploymentId != null && item.deploymentId !== deploymentId) ||
+          (item.projectId != null && item.projectId !== projectId))) {
+      throw new Error("Promoted alias inventory is incomplete or misbound.");
+    }
+    const routingProof = { deploymentId, aliases: list.aliases.map((item) => item.alias).sort(), domains: [] };
+    for (const alias of PRODUCTION_DOMAINS) {
+      const result = await api.request("GET", `/v4/aliases/${alias}?projectId=${encodeURIComponent(projectId)}`, { teamId });
+      if (result?.alias !== alias || result.projectId !== projectId || result.deploymentId !== deploymentId ||
+          (result.deployment?.id != null && result.deployment.id !== deploymentId)) {
+        throw new Error(`Promoted domain ${alias} does not match the current deployment.`);
+      }
+      routingProof.domains.push({ alias, projectId, deploymentId });
+    }
+    if (!matchesPromotedRouting({
+      schemaVersion: 4, releaseProfile: target.releaseProfile, project: { teamId, projectId, name },
+      deployment: { ...deployment, aliases, routingProof },
+    })) throw new Error("Promoted alias inventory does not match the reviewed public domains and provider hostnames.");
+    validateProject(await getProject(api, target), target, { expectedCurrentDeploymentId: deploymentId });
+    return { aliases, routingProof };
+  }
   if (
     aliases.length !== expectedAliases.length ||
     aliases.some((alias, index) => alias !== expectedAliases[index])
@@ -1025,7 +1054,7 @@ function assertCurrentProductionDeployment(deployment, target) {
       }).trim()}`,
     );
   }
-  return aliases;
+  return { aliases };
 }
 
 async function getProject(api, target) {
@@ -2364,8 +2393,7 @@ async function pollPromoted(api, target, stage, {
     }
     if (current === stage.deployment.id) {
       if (deployment.readyState === "READY" && deployment.readySubstate === "PROMOTED") {
-        const aliases = assertCurrentProductionDeployment(deployment, target);
-        return { deployment, aliases };
+        return { deployment, ...await confirmCurrentRouting(api, deployment, target) };
       }
       if (attempt + 1 < maxPollAttempts) await delay(pollIntervalMs);
       continue;
@@ -2440,7 +2468,7 @@ async function confirmPromotionRecoveryTarget(api, target, stage, controls) {
     if (deployment.readyState !== "READY") {
       throw new Error("The exact promotion recovery deployment is not READY.");
     }
-    assertCurrentProductionDeployment(deployment, target);
+    await confirmCurrentRouting(api, deployment, target);
     return;
   }
   throw new Error(
@@ -2457,8 +2485,7 @@ async function recoverIncompletePromotion(api, target, stage, controls) {
   }
 
   if (stage.rollbackDisposition.mode === "HOLD_PROMOTED") {
-    const { deployment, aliases } = await pollPromoted(api, target, stage, controls);
-    return { state: "PROMOTED_CURRENT", deployment, aliases };
+    return { state: "PROMOTED_CURRENT", ...await pollPromoted(api, target, stage, controls) };
   }
 
   let rollbackTarget;
@@ -2567,6 +2594,7 @@ export async function promoteVercelRelease({
   };
   let deployment;
   let aliases;
+  let routingProof;
   let confirmation = "DIRECT";
   try {
     await api.request(
@@ -2580,7 +2608,7 @@ export async function promoteVercelRelease({
         parseJson: false,
       },
     );
-    ({ deployment, aliases } = await pollPromoted(api, target, stage, controls));
+    ({ deployment, aliases, routingProof } = await pollPromoted(api, target, stage, controls));
   } catch (operationError) {
     let recovery;
     try {
@@ -2592,7 +2620,7 @@ export async function promoteVercelRelease({
       );
     }
     if (recovery.state === "PROMOTED_CURRENT") {
-      ({ deployment, aliases } = recovery);
+      ({ deployment, aliases, routingProof } = recovery);
       confirmation = "RECOVERED_AFTER_AMBIGUOUS_RESPONSE";
     } else {
       throw new Error(
@@ -2603,7 +2631,7 @@ export async function promoteVercelRelease({
   }
   const payload = {
     kind: "lester-labs-vercel-promotion-evidence",
-    schemaVersion: 3,
+    schemaVersion: routingProof ? 4 : 3,
     status: "CURRENT",
     confirmation,
     promotedAt: operationTime,
@@ -2627,6 +2655,7 @@ export async function promoteVercelRelease({
       readySubstate: "PROMOTED",
       aliasAssigned: true,
       aliases,
+      ...(routingProof ? { routingProof } : {}),
     },
     priorDeploymentId: stage.priorDeploymentId,
     rollbackDisposition: stage.rollbackDisposition,
@@ -2703,7 +2732,7 @@ function validatePromotionEvidence(value) {
   ], "Vercel promotion evidence");
   if (
     value.kind !== "lester-labs-vercel-promotion-evidence" ||
-    value.schemaVersion !== 3 ||
+    ![3, 4].includes(value.schemaVersion) ||
     value.status !== "CURRENT" ||
     !["DIRECT", "RECOVERED_AFTER_AMBIGUOUS_RESPONSE"].includes(value.confirmation)
   ) throw new Error("The Vercel promotion evidence kind, schema, or status is unsupported.");
@@ -2727,12 +2756,11 @@ function validatePromotionEvidence(value) {
     value.deployment.readySubstate !== "PROMOTED" ||
     value.deployment.aliasAssigned !== true
   ) throw new Error("Promotion evidence does not identify the current production aliases.");
-  assertCurrentProductionDeployment(value.deployment, {
-    teamId: value.project.teamId,
-    projectId: value.project.projectId,
-    projectName: value.project.name,
-    releaseProfile: value.releaseProfile,
-  });
+  assertExactKeys(value.deployment, [
+    "id", "url", "target", "readyState", "readySubstate", "aliasAssigned", "aliases",
+    ...(value.schemaVersion === 4 ? ["routingProof"] : []),
+  ], "Promoted deployment");
+  if (!matchesPromotedRouting(value)) throw new Error("Invalid promoted alias or domain routing evidence.");
   assertIdentifier(value.priorDeploymentId, DEPLOYMENT_ID_PATTERN, "Prior deployment ID");
   if (value.priorDeploymentId === value.deployment.id) throw new Error("Prior deployment equals the promoted deployment.");
   if (!["emergency-static", "next-standalone-container"].includes(value.artifactKind)) {
@@ -2793,6 +2821,7 @@ export async function rollbackVercelRelease({
   }
   let currentDeployment;
   let aliases;
+  let routingProof;
   let lastReadError;
   for (let attempt = 0; attempt < maxPollAttempts; attempt += 1) {
     let project;
@@ -2811,7 +2840,7 @@ export async function rollbackVercelRelease({
       currentDeployment = await getDeployment(api, target, current);
       validateDeploymentIdentity(currentDeployment, { projectId: target.projectId, deploymentId: current });
       if (currentDeployment.readyState !== "READY") throw new Error("The exact rollback target is no longer READY.");
-      aliases = assertCurrentProductionDeployment(currentDeployment, target);
+      ({ aliases, routingProof } = await confirmCurrentRouting(api, currentDeployment, target));
       break;
     }
     if (rollbackRequestError && rollbackRequestAttempts < Math.min(3, maxPollAttempts)) {
@@ -2833,7 +2862,7 @@ export async function rollbackVercelRelease({
   const rolledBackAt = assertCanonicalTimestamp(now(), "Rollback evidence timestamp");
   const payload = {
     kind: "lester-labs-vercel-rollback-evidence",
-    schemaVersion: 1,
+    schemaVersion: routingProof ? 2 : 1,
     status: "ROLLED_BACK",
     rolledBackAt,
     promotionEvidenceSha256: promotion.evidenceSha256,
@@ -2846,6 +2875,7 @@ export async function rollbackVercelRelease({
       readyState: "READY",
       aliasAssigned: true,
       aliases,
+      ...(routingProof ? { routingProof } : {}),
     },
   };
   return { ...payload, evidenceSha256: sha256Canonical(payload) };
