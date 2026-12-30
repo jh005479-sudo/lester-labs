@@ -277,6 +277,7 @@ function makeVercelMock({
   createdAliases = [],
   creationResponseAliases = createdAliases,
   creationResponseAliasAssigned = false,
+  creationResponseId = NEW_DEPLOYMENT_ID,
   stagedAliasAssigned = false,
   promotionSubstateLagReads = 0,
   emptyDeploymentListsAfterCreate = 0,
@@ -298,6 +299,10 @@ function makeVercelMock({
     promotionDeploymentReads: 0,
     deploymentListReads: 0,
     deploymentListFailed: false,
+    listedAliases: { aliases: [] },
+    domainAssignments: ['lester-labs.com', 'www.lester-labs.com'].map(alias => ({
+      alias, projectId, deploymentId: OLD_DEPLOYMENT_ID,
+    })),
   }
   const deployment = (id) => {
     if (id === OLD_DEPLOYMENT_ID) {
@@ -369,6 +374,14 @@ function makeVercelMock({
     if (method === 'GET' && url.pathname.startsWith('/v13/deployments/')) {
       return Response.json(deployment(url.pathname.split('/').at(-1)))
     }
+    if (method === 'GET' && url.pathname === `/v2/deployments/${NEW_DEPLOYMENT_ID}/aliases`) {
+      return Response.json(state.listedAliases)
+    }
+    if (method === 'GET' && url.pathname.startsWith('/v4/aliases/')) {
+      assert.equal(url.searchParams.get('projectId'), projectId)
+      const entry = state.domainAssignments.find(({ alias }) => url.pathname === `/v4/aliases/${alias}`)
+      return entry ? Response.json(entry) : new Response('', { status: 404 })
+    }
     if (method === 'GET' && url.pathname === '/v6/deployments') {
       assert.equal(url.searchParams.get('projectId'), projectId)
       assert.equal(url.searchParams.get('target'), 'production')
@@ -405,7 +418,7 @@ function makeVercelMock({
         throw new Error('simulated lost stage-create response')
       }
       return Response.json({
-        id: NEW_DEPLOYMENT_ID,
+        id: creationResponseId,
         projectId,
         target: 'production',
         aliasAssigned: creationResponseAliasAssigned,
@@ -572,8 +585,11 @@ function writeSafeRollbackPackage(root) {
   }
 }
 
-async function prepareEmergencyPromotionScenario(mockOptions = {}) {
+async function prepareEmergencyPromotionScenario(mockOptions = {}, releaseProfile = RELEASE_PROFILE) {
   const fixture = createEmergencyPackage()
+  const publicTestnet = releaseProfile === 'public-testnet-immutable'
+  const teamId = publicTestnet ? REVIEWED_PRODUCTION_TEAM_ID : TEAM_ID
+  const projectId = publicTestnet ? REVIEWED_PRODUCTION_PROJECT_ID : PRODUCTION_PROJECT_ID
   const canaryMock = makeVercelMock({
     projectId: CANARY_PROJECT_ID,
     projectName: 'lester-provider-canary',
@@ -581,6 +597,7 @@ async function prepareEmergencyPromotionScenario(mockOptions = {}) {
   })
   const canary = await runProviderCanary({
     ...CANARY_WORKFLOW_IDENTITY,
+    releaseProfile,
     artifactKind: 'emergency-static',
     releaseDirectory: fixture.releaseDirectory,
     sourceDirectory: fixture.sourceDirectory,
@@ -599,14 +616,16 @@ async function prepareEmergencyPromotionScenario(mockOptions = {}) {
   })
   const canaryPackage = writeCanaryPackage(fixture.root, canary)
   const productionMock = makeVercelMock({
-    projectId: PRODUCTION_PROJECT_ID,
+    teamId,
+    projectId,
     projectName: 'lester-labs',
     publicRoutes: emergencyPublicRoutes(fixture.sourceDirectory),
-    productionAliases: ['lester-labs.com', 'www.lester-labs.com'],
+    productionAliases: publicTestnet ? REVIEWED_PRODUCTION_PROMOTED_API_ALIASES : ['lester-labs.com', 'www.lester-labs.com'],
     ...mockOptions,
   })
   const stage = await stageEmergencyRelease({
     ...STAGE_WORKFLOW_IDENTITY,
+    releaseProfile,
     releaseDirectory: fixture.releaseDirectory,
     sourceDirectory: fixture.sourceDirectory,
     sourceCommit: SOURCE_COMMIT,
@@ -614,8 +633,8 @@ async function prepareEmergencyPromotionScenario(mockOptions = {}) {
     providerCanaryEvidencePath: canaryPackage.evidencePath,
     providerCanaryProvenancePath: canaryPackage.provenancePath,
     token: TOKEN,
-    teamId: TEAM_ID,
-    projectId: PRODUCTION_PROJECT_ID,
+    teamId,
+    projectId,
     projectName: 'lester-labs',
     fetchImpl: productionMock.fetchImpl,
     now: () => '2026-08-11T01:00:00.000Z',
@@ -641,6 +660,7 @@ async function prepareEmergencyPromotionScenario(mockOptions = {}) {
   writeFixtureFile(fixture.root, 'promotion-approval.provenance.jsonl', 'promotion approval signed\n')
   return {
     fixture,
+    stage,
     productionMock,
     promotionArguments: {
       ...releaseEvidence,
@@ -885,6 +905,83 @@ describe('dependency-free Vercel REST release adapter', () => {
       assert.equal(canary.results.customProductionAliasesAbsent, true)
       assert.equal(canaryMock.state.deleted, true)
       assert.equal(canaryMock.state.currentDeploymentId, OLD_DEPLOYMENT_ID)
+    } finally {
+      rmSync(fixture.root, { recursive: true, force: true })
+    }
+  })
+
+  it('rejects a swapped canary target and never deletes a prior ID returned by creation', async () => {
+    const fixture = createEmergencyPackage()
+    try {
+      const mock = makeVercelMock({
+        projectId: CANARY_PROJECT_ID, projectName: 'canary-project', creationResponseId: OLD_DEPLOYMENT_ID,
+      })
+      const options = {
+        ...CANARY_WORKFLOW_IDENTITY,
+        artifactKind: 'emergency-static', releaseDirectory: fixture.releaseDirectory,
+        sourceDirectory: fixture.sourceDirectory, sourceCommit: SOURCE_COMMIT, maximumUploadBytes: 128_000,
+        token: TOKEN, teamId: TEAM_ID, projectId: CANARY_PROJECT_ID, projectName: 'canary-project',
+        productionProjectId: PRODUCTION_PROJECT_ID, fetchImpl: mock.fetchImpl,
+      }
+      await assert.rejects(runProviderCanary({ ...options, projectId: REVIEWED_PRODUCTION_PROJECT_ID }), /distinct disposable/)
+      assert.equal(mock.state.calls.length, 0)
+      await assert.rejects(runProviderCanary(options), /returned the canary rollback ID/)
+      assert.equal(mock.state.calls.some(({ method, url }) => method === 'DELETE' || /\/(promote|rollback)\//.test(url)), false)
+    } finally {
+      rmSync(fixture.root, { recursive: true, force: true })
+    }
+  })
+
+  it('corroborates an empty assigned canary only for the reviewed public testnet and cleans up on disagreement', async () => {
+    const fixture = createEmergencyPackage()
+    try {
+      const target = {
+        teamId: REVIEWED_CANARY_TEAM_ID,
+        projectId: REVIEWED_CANARY_PROJECT_ID,
+        projectName: REVIEWED_CANARY_PROJECT_NAME,
+      }
+      for (const { releaseProfile = 'public-testnet-immutable', aliases = [], listed = { aliases: [] }, valid } of [
+        { valid: true },
+        { releaseProfile: RELEASE_PROFILE },
+        { aliases: null },
+        { aliases: ['www.lester-labs.com'] },
+        { listed: {} },
+        { listed: { aliases: [], pagination: { next: 1234 } } },
+        { listed: { aliases: [{ alias: 'lester-labs.com' }] } },
+      ]) {
+        const { fetchImpl, state } = makeVercelMock({
+          ...target,
+          publicRoutes: emergencyPublicRoutes(fixture.sourceDirectory),
+          stagedAliasAssigned: true,
+          createdAliases: aliases,
+        })
+        state.listedAliases = listed
+        const check = runProviderCanary({
+          ...CANARY_WORKFLOW_IDENTITY,
+          ...target,
+          releaseProfile,
+          artifactKind: 'emergency-static',
+          releaseDirectory: fixture.releaseDirectory,
+          sourceDirectory: fixture.sourceDirectory,
+          sourceCommit: SOURCE_COMMIT,
+          maximumUploadBytes: 128_000,
+          token: TOKEN,
+          productionProjectId: REVIEWED_PRODUCTION_PROJECT_ID,
+          fetchImpl,
+          delay: async () => {},
+          maxPollAttempts: 3,
+          pollIntervalMs: 0,
+        })
+        if (valid) {
+          assert.equal((await check).status, 'PASSED')
+          assert.equal(state.calls.filter(({ url }) => url.includes(`/v2/deployments/${NEW_DEPLOYMENT_ID}/aliases?`)).length, 2)
+        } else {
+          await assert.rejects(check, /alias|routing/i)
+          assert.equal(state.calls.some(({ url }) => url.includes('/promote/')), false)
+        }
+        assert.equal(state.currentDeploymentId, OLD_DEPLOYMENT_ID)
+        assert.equal(state.deleted, true)
+      }
     } finally {
       rmSync(fixture.root, { recursive: true, force: true })
     }
@@ -1170,6 +1267,58 @@ describe('dependency-free Vercel REST release adapter', () => {
       assert.equal(productionMock.state.currentDeploymentId, NEW_DEPLOYMENT_ID)
       assert.ok(productionMock.state.calls.some(({ url }) => url.includes(`/promote/${NEW_DEPLOYMENT_ID}`)))
       assert.equal(productionMock.state.calls.some(({ url }) => url.includes(`/rollback/${OLD_DEPLOYMENT_ID}`)), false)
+    } finally {
+      rmSync(fixture.root, { recursive: true, force: true })
+    }
+  })
+
+  it('binds empty staged aliases and both prior domain assignments to the signed stage, then rereads them before promotion', async () => {
+    const { fixture, stage, productionMock, promotionArguments } = await prepareEmergencyPromotionScenario(
+      { stagedAliasAssigned: true }, 'public-testnet-immutable',
+    )
+    try {
+      const { state } = productionMock
+      assert.equal(stage.schemaVersion, 5)
+      assert.equal(stage.deployment.aliasAssigned, true)
+      assert.deepEqual(stage.deployment.aliases, [])
+      assert.deepEqual(stage.deployment.routingProof, {
+        deploymentId: NEW_DEPLOYMENT_ID,
+        aliases: [],
+        priorDeploymentId: OLD_DEPLOYMENT_ID,
+        domains: state.domainAssignments,
+      })
+      for (const mutate of [
+        proof => { proof.deploymentId = THIRD_DEPLOYMENT_ID },
+        proof => { proof.priorDeploymentId = THIRD_DEPLOYMENT_ID },
+        proof => { proof.aliases.push('lester-labs.com') },
+        proof => { proof.domains[0].projectId = CANARY_PROJECT_ID },
+        proof => { proof.domains[1].deploymentId = NEW_DEPLOYMENT_ID },
+        proof => { proof.domains.pop() },
+      ]) {
+        const payload = structuredClone(stage)
+        delete payload.evidenceSha256
+        mutate(payload.deployment.routingProof)
+        assert.throws(() => validateStageEvidence({ ...payload, evidenceSha256: sha256Canonical(payload) }))
+      }
+      const reads = path => state.calls.filter(call => new URL(call.url).pathname === path).length
+      const paths = [
+        `/v2/deployments/${NEW_DEPLOYMENT_ID}/aliases`,
+        '/v4/aliases/lester-labs.com',
+        '/v4/aliases/www.lester-labs.com',
+      ]
+      for (const path of paths) assert.ok(reads(path) >= 1, path)
+      state.listedAliases = { aliases: [{ alias: 'unexpected.example' }] }
+      await assert.rejects(promoteVercelRelease(promotionArguments), /alias|routing/i)
+      state.listedAliases = { aliases: [] }
+      state.domainAssignments[1].deploymentId = THIRD_DEPLOYMENT_ID
+      await assert.rejects(promoteVercelRelease(promotionArguments), /www\.lester-labs\.com on the exact prior deployment/i)
+      assert.equal(state.calls.some(({ url }) => url.includes('/promote/')), false)
+      assert.equal(state.currentDeploymentId, OLD_DEPLOYMENT_ID)
+      state.domainAssignments[1].deploymentId = OLD_DEPLOYMENT_ID
+      const before = paths.map(reads)
+      const promotion = await promoteVercelRelease(promotionArguments)
+      assert.equal(promotion.deployment.id, NEW_DEPLOYMENT_ID)
+      paths.forEach((path, index) => assert.ok(reads(path) > before[index], path))
     } finally {
       rmSync(fixture.root, { recursive: true, force: true })
     }
