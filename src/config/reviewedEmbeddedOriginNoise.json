@@ -1,17 +1,11 @@
 {
   "schemaVersion": 2,
-  "sourceTreeSha256": "5c4dc8206660e9d6ba7fb1357df23e9dc6d2f51fe2394ee60bbcfa604cc415f7",
+  "sourceTreeSha256": "3d9b7cb9b228eea4b01e96515ef4a1ed7d98ec2ae32e62603ce07fad3f212337",
   "observations": [
     {
       "path": "build/server/app/api/platform-stats/route.js",
       "origins": [
         "https://rpc.lite-node.com"
-      ]
-    },
-    {
-      "path": "build/server/app/locker/page.js",
-      "origins": [
-        "https://www.lester-labs.com${(0,y.xv"
       ]
     },
     {
@@ -58,14 +52,6 @@
       ]
     },
     {
-      "path": "build/server/chunks/1470.js",
-      "origins": [
-        "https://bit.ly",
-        "https://redux-toolkit.js.org",
-        "https://redux.js.org"
-      ]
-    },
-    {
       "path": "build/server/chunks/1519.js",
       "origins": [
         "https://4byte.sourcify.dev",
@@ -108,6 +94,14 @@
       ]
     },
     {
+      "path": "build/server/chunks/3320.js",
+      "origins": [
+        "https://bit.ly",
+        "https://redux-toolkit.js.org",
+        "https://redux.js.org"
+      ]
+    },
+    {
       "path": "build/server/chunks/3595.js",
       "origins": [
         "https://4byte.sourcify.dev",
@@ -119,19 +113,13 @@
       ]
     },
     {
-      "path": "build/server/chunks/3889.js",
-      "origins": [
-        "https://www.lester-labs.com${q}"
-      ]
-    },
-    {
       "path": "build/server/chunks/5031.js",
       "origins": [
         "https://www.lester-labs.com${q}"
       ]
     },
     {
-      "path": "build/server/chunks/7867.js",
+      "path": "build/server/chunks/6483.js",
       "origins": [
         "https://rpc.lite-node.com"
       ]
@@ -140,6 +128,12 @@
       "path": "build/server/chunks/7939.js",
       "origins": [
         "https://radix-ui.com"
+      ]
+    },
+    {
+      "path": "build/server/chunks/8419.js",
+      "origins": [
+        "https://www.lester-labs.com${q}"
       ]
     },
     {
@@ -152,12 +146,6 @@
       "path": "build/standalone/.next/server/app/api/platform-stats/route.js",
       "origins": [
         "https://rpc.lite-node.com"
-      ]
-    },
-    {
-      "path": "build/standalone/.next/server/app/locker/page.js",
-      "origins": [
-        "https://www.lester-labs.com${(0,y.xv"
       ]
     },
     {
@@ -204,14 +192,6 @@
       ]
     },
     {
-      "path": "build/standalone/.next/server/chunks/1470.js",
-      "origins": [
-        "https://bit.ly",
-        "https://redux-toolkit.js.org",
-        "https://redux.js.org"
-      ]
-    },
-    {
       "path": "build/standalone/.next/server/chunks/1519.js",
       "origins": [
         "https://4byte.sourcify.dev",
@@ -254,6 +234,14 @@
       ]
     },
     {
+      "path": "build/standalone/.next/server/chunks/3320.js",
+      "origins": [
+        "https://bit.ly",
+        "https://redux-toolkit.js.org",
+        "https://redux.js.org"
+      ]
+    },
+    {
       "path": "build/standalone/.next/server/chunks/3595.js",
       "origins": [
         "https://4byte.sourcify.dev",
@@ -265,19 +253,13 @@
       ]
     },
     {
-      "path": "build/standalone/.next/server/chunks/3889.js",
-      "origins": [
-        "https://www.lester-labs.com${q}"
-      ]
-    },
-    {
       "path": "build/standalone/.next/server/chunks/5031.js",
       "origins": [
         "https://www.lester-labs.com${q}"
       ]
     },
     {
-      "path": "build/standalone/.next/server/chunks/7867.js",
+      "path": "build/standalone/.next/server/chunks/6483.js",
       "origins": [
         "https://rpc.lite-node.com"
       ]
@@ -286,6 +268,12 @@
       "path": "build/standalone/.next/server/chunks/7939.js",
       "origins": [
         "https://radix-ui.com"
+      ]
+    },
+    {
+      "path": "build/standalone/.next/server/chunks/8419.js",
+      "origins": [
+        "https://www.lester-labs.com${q}"
       ]
     },
     {
@@ -2025,7 +2013,7 @@
       ]
     },
     {
-      "path": "build/static/chunks/6111-{content-hash}.js",
+      "path": "build/static/chunks/5678-{content-hash}.js",
       "origins": [
         "https://bit.ly",
         "https://redux-toolkit.js.org",
@@ -2066,12 +2054,6 @@
       ]
     },
     {
-      "path": "build/static/chunks/app/locker/page-{content-hash}.js",
-      "origins": [
-        "https://www.lester-labs.com${(0,l.xv"
-      ]
-    },
-    {
       "path": "build/static/chunks/app/page-{content-hash}.js",
       "origins": [
         "https://rpc.lite-node.com"
@@ -2107,7 +2089,7 @@
       ]
     },
     {
-      "path": "build/static/css/46356c1eeab934d8.css",
+      "path": "build/static/css/fb7b08cc758f3419.css",
       "origins": [
         "https://tailwindcss.com"
       ]
