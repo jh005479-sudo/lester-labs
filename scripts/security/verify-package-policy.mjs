@@ -198,6 +198,19 @@ for (const { label, directory } of projects) {
   validateOverrides(label, manifest.overrides);
   for (const [dependency, spec] of Object.entries(manifest.overrides ?? {})) {
     if (typeof spec !== "string") continue;
+    // A major-scoped pin may resolve under a parent package. Require every
+    // instance of that major to match and reject selectors with no matches.
+    const scoped = /^((?:@[^/]+\/)?[^@/]+)@(\d+)$/u.exec(dependency);
+    if (scoped) {
+      const [, name, major] = scoped;
+      const matches = Object.entries(lockfile.packages ?? {}).filter(([path, pkg]) =>
+        (`/${path}`).endsWith(`/node_modules/${name}`) && pkg.version?.startsWith(`${major}.`),
+      );
+      if (matches.length === 0 || matches.some(([, pkg]) => pkg.version !== spec)) {
+        errors.push(`${label}: override ${dependency} must match at least one package and pin every matching copy to ${spec}`);
+      }
+      continue;
+    }
     const resolvedVersion = lockfile.packages?.[`node_modules/${dependency}`]?.version;
     if (resolvedVersion !== spec) {
       errors.push(
