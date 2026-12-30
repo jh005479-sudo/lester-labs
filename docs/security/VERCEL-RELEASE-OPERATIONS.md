@@ -47,7 +47,7 @@ The public-testnet production target is bound in code to team
 `public-testnet-immutable`. The original schema 4 path accepts `aliasAssigned: true` only when the
 raw `READY/STAGED` alias array is exactly
 `lester-labs-jh005479-8603-lester-labs.vercel.app` and
-`lester-labs-lester-labs.vercel.app`. The promoted API state must retain exactly
+`lester-labs-lester-labs.vercel.app`. Legacy promotion evidence requires exactly
 that same pair. The immutable deployment hostname, project alias, apex, `www`,
 and every other hostname are rejected from that API alias array. Apex and `www`
 remain absent throughout staging and are proven separately after promotion by
@@ -72,13 +72,33 @@ must be empty and complete. The recorded prior ID must still be current and
 READY with automatic domain assignment off. For the public project the
 [alias records](https://vercel.com/docs/rest-api/aliases/get-an-alias) for the
 apex and www must both name that project and the prior ID. The prior deployment
-must also retain the reviewed provider hostname pair.
+must also pass the current deployment check described below.
 
 The public stage signs these bindings in schema 5. The adapter checks them
 again immediately before promotion. The disposable check repeats after HTTP
 probes. Missing or inconsistent evidence stops the operation. The exact
 promoted hostname checks, public response comparisons and rollback rules
 remain in force.
+
+### Current deployment routing
+
+The [December maintenance run](https://github.com/jh005479-sudo/lester-labs/actions/runs/52839883539)
+reached the public site but reported an empty deployment summary after
+promotion. The older adapter stopped before issuing promotion evidence.
+The maintenance page remains in place until a new run produces signed
+promotion and independent parity evidence.
+
+For this exact public-testnet project, a READY/PROMOTED deployment with an
+explicit empty summary and boolean assignment flag set must have both public
+domains in its deployment alias inventory. Each individual domain record must
+also match the exact project and deployment. The inventory rejects duplicate
+and unreviewed names. The only additional permitted names are the two reviewed
+provider names and the project alias `lester-labs-psi.vercel.app` recorded in
+[the control-plane review](evidence/vercel-control-plane-observation-2026-08-11.json).
+The adapter checks the project target again after these reads. Schema 4
+promotion evidence retains the empty summary separately from these bindings.
+Both public comparison jobs and the rollback validator check the signed
+bindings. Legacy schema 3 evidence still requires the exact original pair.
 
 Promotion treats a lost API response or failed confirmation as an ambiguous
 provider mutation. The adapter re-reads the project and accepts only the exact
