@@ -1,5 +1,4 @@
 import { decodeEventLog, formatEther, hexToBytes, keccak256, stringToHex, type Address, type Hex } from 'viem'
-import { litvm } from '@/config/chains'
 import { LEDGER_ABI } from '@/config/abis'
 
 export { LEDGER_ABI } from '@/config/abis'
@@ -8,14 +7,11 @@ export { LEDGER_ADDRESS } from '@/config/contracts'
 export const LEDGER_MAX_MESSAGE_BYTES = 1024
 export const LEDGER_PAGE_SIZE = 50
 export const LEDGER_POLL_INTERVAL_MS = 30_000
-export const LEDGER_RECONNECT_DELAY_MS = 5_000
-export const LEDGER_HISTORY_BLOCK_WINDOW = 20_000
 export const LEDGER_DEFAULT_FEE = 10_000_000_000_000_000n
 export const LEDGER_POST_GAS_LIMIT = 150_000n
 export const LEDGER_MESSAGE_POSTED_SIGNATURE = 'MessagePosted(address,uint256,uint256,bytes)'
 export const LEDGER_MESSAGE_POSTED_TOPIC = keccak256(stringToHex(LEDGER_MESSAGE_POSTED_SIGNATURE))
 export const LEDGER_EXPLORER_BASE_URL = '/explorer'
-export const LEDGER_WS_URL = litvm.rpcUrls.default.webSocket?.[0] ?? 'wss://liteforge.rpc.caldera.xyz/ws'
 
 const utf8Decoder = new TextDecoder()
 
@@ -47,10 +43,6 @@ export function formatLedgerFee(fee?: bigint | null): string {
   return formatEther(fee ?? LEDGER_DEFAULT_FEE)
 }
 
-export function padAddressTopic(address: Address): Hex {
-  return `0x${address.slice(2).padStart(64, '0')}` as Hex
-}
-
 export function decodeLedgerMessage(data: Hex): string {
   try {
     return utf8Decoder.decode(hexToBytes(data)).replace(/\0+$/, '')
@@ -60,15 +52,18 @@ export function decodeLedgerMessage(data: Hex): string {
 }
 
 export function decodeLedgerLog(log: LedgerRpcLog): LedgerMessage | null {
-  if (log.removed) return null
-  if (!log.topics.length) return null
+  if (!log || log.removed || !Array.isArray(log.topics) || log.topics.length !== 3) return null
+  if (!log.topics.every((topic) => typeof topic === 'string' && /^0x[0-9a-f]{64}$/i.test(topic))) return null
+  if (log.topics[0].toLowerCase() !== LEDGER_MESSAGE_POSTED_TOPIC.toLowerCase()) return null
+  // ABI encoding adds three words for timestamp, dynamic offset and length.
+  if (typeof log.data !== 'string' || log.data.length > 2 + (LEDGER_MAX_MESSAGE_BYTES + 96) * 2) return null
 
   try {
     const decoded = decodeEventLog({
       abi: LEDGER_ABI,
       data: log.data,
       topics: log.topics as [Hex, ...Hex[]],
-      strict: false,
+      strict: true,
     })
 
     if (decoded.eventName !== 'MessagePosted') {
@@ -79,6 +74,8 @@ export function decodeLedgerLog(log: LedgerRpcLog): LedgerMessage | null {
     const index = decoded.args.index as bigint
     const timestamp = Number(decoded.args.timestamp as bigint)
     const messageData = decoded.args.data as Hex
+    if (!Number.isSafeInteger(timestamp) || !Number.isFinite(new Date(timestamp * 1000).getTime())) return null
+    if (!messageData || messageData.length <= 2 || messageData.length > 2 + 2 * LEDGER_MAX_MESSAGE_BYTES) return null
 
     return {
       id: index.toString(),

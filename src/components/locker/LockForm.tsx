@@ -18,6 +18,7 @@ import {
   LESTER_TREASURY_STATUS,
   LITVM_TESTNET_CONTRACTS,
 } from '@/config/contracts'
+import { LOCKER_CREATION_AVAILABLE } from '@/lib/publicReleaseStatus'
 import { litvm } from '@/config/chains'
 import { useSafeWriteContract } from '@/hooks/useSafeWriteContract'
 import { getWalletErrorMessage } from '@/lib/walletErrors'
@@ -229,11 +230,12 @@ export function LockForm() {
   })
 
   const lockerControlApproved =
+    LOCKER_CREATION_AVAILABLE &&
     isOwnerSuccess &&
     hasApprovedLesterControl({ owner: lockerOwner as string | undefined })
   const feeReady = isCanonicalLocker && lockFee !== undefined && !isFeeLoading
   const paidActionReady = feeReady && lockerControlApproved
-  const feeDisplay = lockFee ? formatEther(lockFee) : '...'
+  const feeDisplay = lockFee !== undefined ? formatEther(lockFee) : '...'
 
   // Handle receipt landing
   useEffect(() => {
@@ -556,6 +558,7 @@ export function LockForm() {
 
           {duration === 'custom' && (
             <input
+              aria-label="Custom unlock date"
               type="date"
               min={tomorrowString()}
               value={customDate}

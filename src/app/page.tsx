@@ -109,7 +109,7 @@ const ecosystemStages: EcosystemStage[] = [
     key: 'protect',
     title: 'Protect',
     eyebrow: 'Locks and vesting',
-    description: releaseVariant('Inspect existing locks and vesting schedules.', 'Create liquidity locks, schedule token releases, and manage existing positions.'),
+    description: releaseVariant('Inspect existing locks and vesting schedules.', 'Review liquidity locks, schedule token releases, and manage existing positions.'),
     href: '/locker',
     cta: 'Manage locks',
     color: '#2DCE89',
@@ -164,7 +164,7 @@ const ecosystemDirectory: DirectoryTool[] = [
   { name: 'Airdrop', href: '/airdrop', note: releaseVariant('Review recipient lists locally; distribution writes are disabled.', 'Review recipient lists and submit bounded replacement batches.'), group: 'Create', icon: Gift },
   { name: 'Swap', href: '/swap', note: releaseVariant('Inspect quotes and recovery status; new swaps are disabled.', 'Review source-pinned replacement quotes and legacy recovery.'), group: 'Trade', icon: Sparkles },
   { name: 'Pool', href: '/pool', note: 'Inspect positions and authenticated legacy LP recovery.', group: 'Trade', icon: Droplets },
-  { name: 'Locker', href: '/locker', note: releaseVariant('Inspect existing locks.', 'Create locks and manage unlocks.'), group: 'Protect', icon: Lock },
+  { name: 'Locker', href: '/locker', note: 'Verify locks and manage withdrawals.', group: 'Protect', icon: Lock },
   { name: 'Vesting', href: '/vesting', note: releaseVariant('Inspect and claim eligible vested tokens.', 'Schedule releases and claim vested tokens.'), group: 'Protect', icon: Landmark },
   { name: 'Ledger', href: '/ledger', note: releaseVariant('Read historical messages; paid posting is disabled.', 'Read history or post through the source-pinned replacement.'), group: 'Publish', icon: MessageSquareText },
   { name: 'Governance', href: '/governance', note: 'Review process guidance; legacy governance is retired.', group: 'Publish', icon: BarChart3 },
@@ -426,7 +426,7 @@ export default function HomePage() {
           <div style={{ textAlign: 'center', marginBottom: 40 }}>
             <div className='section-label'>Getting Started</div>
             <h2 className="getting-started-title">Explore the LitVM ecosystem</h2>
-            <p style={{ fontSize: '16px', color: 'rgba(240,238,245,0.45)', maxWidth: 560, margin: '0 auto' }}>{PUBLIC_RELEASE_STATUS.homepage.gettingStarted}</p>
+            <p style={{ fontSize: '16px', color: 'var(--foreground-muted)', maxWidth: 560, margin: '0 auto' }}>{PUBLIC_RELEASE_STATUS.homepage.gettingStarted}</p>
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: 14 }}>
             {[

@@ -1,6 +1,7 @@
 'use client'
 import { useTokenHandoff } from '@/hooks/useTokenHandoff'
-import { HASH_PATTERN } from '@/lib/projectJourney'
+import { HASH_PATTERN, validAddress } from '@/lib/projectJourney'
+import { explorerAddressPath, explorerTransactionPath } from '@/lib/recoveryLinks'
 
 import { useEffect, useMemo, useState } from 'react'
 import { getTransactionReceipt } from 'wagmi/actions'
@@ -63,8 +64,6 @@ const VESTING_RECOVERY_TARGETS: readonly VestingRecoveryTarget[] = Object.freeze
   })),
 ])
 
-const TRANSACTION_HASH_PATTERN = /^0x[0-9a-fA-F]{64}$/
-
 function shortAddress(address: string): string {
   return `${address.slice(0, 6)}…${address.slice(-4)}`
 }
@@ -80,6 +79,10 @@ export function MySchedules() {
   useEffect(() => { const hash = new URLSearchParams(window.location.search).get('creationTx'); if (hash && HASH_PATTERN.test(hash)) queueMicrotask(() => setCreationTxInput(hash)) }, [])
   const [targetId, setTargetId] = useState(VESTING_RECOVERY_TARGETS[0].id)
   const [lookup, setLookup] = useState<ScheduleLookup | null>(null)
+  const walletPath = explorerAddressPath(lookup?.vestingWallet)
+  const receiptPath = explorerTransactionPath(lookup?.creationTxHash)
+  const validLookup = validAddress(walletInput) && isAddress(walletInput) &&
+    validAddress(tokenInput) && isAddress(tokenInput) && HASH_PATTERN.test(creationTxInput)
   const [lookupError, setLookupError] = useState<string | null>(null)
   const [isVerifyingReceipt, setIsVerifyingReceipt] = useState(false)
   const [currentTxHash, setCurrentTxHash] = useState<`0x${string}` | undefined>()
@@ -197,7 +200,7 @@ export function MySchedules() {
   }, [receipt, refetchReleasable, refetchReleased, txStatus])
 
   const handleLookup = async () => {
-    if (!isAddress(walletInput) || !isAddress(tokenInput) || !TRANSACTION_HASH_PATTERN.test(creationTxInput)) return
+    if (!validLookup || isVerifyingReceipt) return
     if (!factoryRuntimeAttested) {
       setLookup(null)
       setLookupError('The selected VestingFactory runtime bytecode does not match the source-pinned recovery deployment.')
@@ -205,15 +208,18 @@ export function MySchedules() {
     }
 
     setIsVerifyingReceipt(true)
+    setLookup(null)
     setLookupError(null)
     try {
       const creationTxHash = creationTxInput as `0x${string}`
       const receipt = await getTransactionReceipt(wagmiConfig, { hash: creationTxHash, chainId: litvm.id })
-      if (receipt.status !== 'success' || !isCanonicalLitvmContract(receipt.to ?? undefined, target.address)) {
+      if (receipt.status !== 'success' || receipt.transactionHash.toLowerCase() !== creationTxHash.toLowerCase() ||
+          !isCanonicalLitvmContract(receipt.to ?? undefined, target.address)) {
         throw new Error('The transaction is not a successful call to the selected source-pinned VestingFactory.')
       }
 
       let expectedBeneficiary: `0x${string}` | undefined
+      let verifiedWallet: `0x${string}` | undefined
       for (const log of receipt.logs) {
         if (!isCanonicalLitvmContract(log.address, target.address)) continue
         try {
@@ -225,6 +231,7 @@ export function MySchedules() {
             strict: true,
           })
           if (decoded.args.vestingWallet.toLowerCase() === walletInput.toLowerCase()) {
+            verifiedWallet = decoded.args.vestingWallet
             expectedBeneficiary = decoded.args.beneficiary
             break
           }
@@ -232,15 +239,15 @@ export function MySchedules() {
           // Other factory events in the receipt are not provenance evidence.
         }
       }
-      if (!expectedBeneficiary) {
+      if (!expectedBeneficiary || !verifiedWallet) {
         throw new Error('The receipt does not contain a matching VestingCreated event for this child address.')
       }
 
       setLookup({
-        vestingWallet: walletInput as `0x${string}`,
+        vestingWallet: verifiedWallet,
         token: tokenInput as `0x${string}`,
         expectedBeneficiary,
-        creationTxHash,
+        creationTxHash: receipt.transactionHash,
         sourceFactory: target.address,
       })
       setCurrentTxHash(undefined)
@@ -300,6 +307,7 @@ export function MySchedules() {
         <label className="block space-y-1.5 text-xs text-white/50">
           Source VestingFactory
           <select
+            disabled={isVerifyingReceipt}
             value={targetId}
             onChange={(event) => {
               setTargetId(event.target.value)
@@ -317,6 +325,7 @@ export function MySchedules() {
           <label className="space-y-1.5 text-xs text-white/50">
             VestingWallet child address
             <input
+              disabled={isVerifyingReceipt}
               value={walletInput}
               onChange={(event) => { setWalletInput(event.target.value.trim()); setLookup(null); setLookupError(null) }}
               placeholder="0x…"
@@ -326,6 +335,7 @@ export function MySchedules() {
           <label className="space-y-1.5 text-xs text-white/50">
             Vested token address
             <input
+              disabled={isVerifyingReceipt}
               value={tokenInput}
               onChange={(event) => { setTokenInput(event.target.value.trim()); setLookup(null); setLookupError(null) }}
               placeholder="0x…"
@@ -336,6 +346,7 @@ export function MySchedules() {
         <label className="block space-y-1.5 text-xs text-white/50">
           Vesting creation transaction hash
           <input
+            disabled={isVerifyingReceipt}
             value={creationTxInput}
             onChange={(event) => { setCreationTxInput(event.target.value.trim()); setLookup(null); setLookupError(null) }}
             placeholder="0x…"
@@ -357,13 +368,7 @@ export function MySchedules() {
         <button
           type="button"
           onClick={() => { void handleLookup() }}
-          disabled={
-            isVerifyingReceipt ||
-            !factoryRuntimeAttested ||
-            !isAddress(walletInput) ||
-            !isAddress(tokenInput) ||
-            !TRANSACTION_HASH_PATTERN.test(creationTxInput)
-          }
+          disabled={isVerifyingReceipt || !factoryRuntimeAttested || !validLookup}
           className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-[var(--accent)] px-5 py-2.5 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-40"
         >
           <Search size={15} /> {isVerifyingReceipt ? 'Verifying receipt…' : 'Verify child and receipt'}
@@ -416,17 +421,18 @@ export function MySchedules() {
                 >
                   Release vested tokens
                 </button>
-                <a
-                  href={`${LITVM_EXPLORER_URL}/address/${lookup.vestingWallet}`}
+                {walletPath && <a
+                  href={LITVM_EXPLORER_URL + walletPath}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-white/10 px-4 py-2.5 text-sm text-white/70"
                 >
                   Explorer <ExternalLink size={14} />
-                </a>
+                </a>}
               </div>
               <p className="text-xs text-white/40">
-                Recovery calls only <code>release(token)</code> on the attested child. It never requests an approval, never sends native value, and never writes to the original factory. Creation receipt: <a className="underline" href={`${LITVM_EXPLORER_URL}/tx/${lookup.creationTxHash}`} target="_blank" rel="noopener noreferrer">view transaction</a>.
+                Recovery calls only <code>release(token)</code> on the attested child. It never requests an approval, never sends native value, and never writes to the original factory.{' '}
+                {receiptPath && <a className="underline" href={LITVM_EXPLORER_URL + receiptPath} target="_blank" rel="noopener noreferrer">View creation receipt</a>}
               </p>
             </>
           )}

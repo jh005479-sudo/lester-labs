@@ -9,9 +9,8 @@ import {
   auditLiveChildAuthority,
 } from "./lib/live_child_authority_audit.js";
 
-const { ethers } = await hardhatNetwork.create();
-
 async function main() {
+  const { ethers } = await hardhatNetwork.create();
   const network = await ethers.provider.getNetwork();
   if (network.chainId !== EXPECTED_CHAIN_ID) {
     throw new Error(
@@ -21,6 +20,7 @@ async function main() {
 
   await attestPinnedRuntime(ethers.provider);
   const report = await auditLiveChildAuthority(ethers.provider);
+  // The evidence consists of public on-chain records only. Never include the provider or its errors.
   console.log(JSON.stringify(report, null, 2));
   assertNoActiveRetiredChildAuthority(report);
   console.log(
@@ -33,7 +33,7 @@ async function main() {
   }
 }
 
-main().catch((error) => {
-  console.error(error);
+main().catch(() => {
+  console.error("Child authority audit failed. Check the configured network, pinned runtime and public authority report.");
   process.exitCode = 1;
 });

@@ -119,9 +119,10 @@ function getMarketQuoteLiquidity(market: PairMarket) {
 
 function ChartsFallback() {
   return (
-    <main className="min-h-screen bg-[var(--background)] text-white">
+    <main aria-label="Markets" className="min-h-screen bg-[var(--background)] text-white">
       <div className="mx-auto max-w-7xl px-4 pb-20 pt-[120px]">
-        <div className="analytics-card rounded-xl border border-white/10 bg-[var(--surface-1)] p-8 text-center text-sm text-white/45">
+        <h1 className="sr-only">Explore markets</h1>
+        <div role="status" className="analytics-card rounded-xl border border-white/10 bg-[var(--surface-1)] p-8 text-center text-sm text-white/65">
           Loading LitVM charts...
         </div>
       </div>
@@ -139,6 +140,7 @@ function ChartsContent() {
   const [history, setHistory] = useState<PriceHistoryPoint[]>([])
   const [historyLoading, setHistoryLoading] = useState(false)
   const [historyError, setHistoryError] = useState<string | null>(null)
+  const [historyRefresh, setHistoryRefresh] = useState(0)
   const chartFrameRef = useRef<HTMLDivElement | null>(null)
   const [chartSize, setChartSize] = useState({ width: 0, height: 0 })
   const { addActivity, isWatched, saveSearch, scopedSearches, toggleWatchlist } = useLocalEngagement()
@@ -227,11 +229,13 @@ function ChartsContent() {
       const name = tokenMetadataReads.data?.[base]
       const symbol = tokenMetadataReads.data?.[base + 1]
       const decimals = tokenMetadataReads.data?.[base + 2]
+      // Unknown token decimals can change the displayed ratio by orders of magnitude.
+      if (decimals?.status !== 'success' || typeof decimals.result !== 'number') return
       map.set(tokenAddress, {
         address: tokenAddress as `0x${string}`,
         name: name?.status === 'success' ? sanitizeTokenMetadataText(name.result, shortAddress(tokenAddress)) : shortAddress(tokenAddress),
         symbol: symbol?.status === 'success' ? sanitizeTokenMetadataText(symbol.result, 'TOKEN') : 'TOKEN',
-        decimals: decimals?.status === 'success' ? Number(decimals.result) : 18,
+        decimals: decimals.result,
       })
     })
 
@@ -363,10 +367,10 @@ function ChartsContent() {
       .then((points) => {
         if (!cancelled) setHistory(points)
       })
-      .catch((error) => {
+      .catch(() => {
         if (cancelled) return
         setHistory([])
-        setHistoryError(error instanceof Error ? error.message : 'Unable to load chart history.')
+        setHistoryError('We couldn’t load pool history. Try again shortly.')
       })
       .finally(() => {
         if (!cancelled) setHistoryLoading(false)
@@ -377,7 +381,7 @@ function ChartsContent() {
     }
   // selectedMarketKey includes the fields needed to refresh chart history.
   // eslint-disable-next-line react-hooks-js/exhaustive-deps
-  }, [selectedMarketKey])
+  }, [selectedMarketKey, historyRefresh])
 
   const selectedBaseSupply = (selectedBaseSupplyRead.data ?? 0n) as bigint
   const selectedBaseSupplyFloat = selectedMarket && selectedBaseSupply > 0n
@@ -405,9 +409,12 @@ function ChartsContent() {
     || pairStateReads.isFetching
   const hydratingMetadata = tokenMetadataReads.isFetching
   const loadingMarkets = loadingPairRecords || hydratingMetadata
+  const countReady = isDexConfigured && allPairsLengthRead.isSuccess
+  const marketsUnavailable = !loadingMarkets && (!countReady || (totalPairs > 0 && !markets.length))
+  const countsReady = countReady && (!loadingMarkets || markets.length > 0) && !marketsUnavailable
 
   return (
-    <main className="min-h-screen bg-[var(--background)] text-white">
+    <main aria-label="Markets" className="min-h-screen bg-[var(--background)] text-white">
       <div className="mx-auto max-w-7xl px-4 pb-20 pt-[120px]">
         <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
           <div>
@@ -420,7 +427,7 @@ function ChartsContent() {
               Browse the latest 72 pools. Figures show testnet token reserves, not cash values.
             </p>
           </div>
-          <div className="flex flex-wrap items-center gap-2 text-xs text-white/40">
+          {countsReady && <div className="flex flex-wrap items-center gap-2 text-xs text-white/65">
             <span className="rounded-full border border-white/10 bg-white/5 px-3 py-1.5">
               {totalPairs.toLocaleString()} factory pairs
             </span>
@@ -435,10 +442,10 @@ function ChartsContent() {
                 Metadata limited to {tokenMetadataAddresses.length} tokens
               </span>
             )}
-          </div>
+          </div>}
         </div>
 
-        <div className="grid gap-6 lg:grid-cols-[360px_minmax(0,1fr)]">
+        <div className="grid grid-cols-1 gap-6 wrap-anywhere lg:grid-cols-[360px_minmax(0,1fr)]">
           <aside className="analytics-card rounded-xl border border-white/10 bg-[var(--surface-1)] p-4">
             {quoteOptions.length > 0 && <label className="mb-4 block text-sm text-white/70">Compare pools in<select aria-label="Pool comparison asset" value={rankingQuote} onChange={(event) => setRankingQuote(event.target.value)} className="mt-2 min-h-11 w-full rounded-lg border border-white/15 bg-[#121020] px-3 text-white">{!quoteOptions.some((quote) => quote.address.toLowerCase() === rankingQuote.toLowerCase()) && <option value={WRAPPED_ZKLTC_ADDRESS}>zkLTC</option>}{quoteOptions.map((quote) => <option key={quote.address} value={quote.address}>{quote.symbol} · {quote.address.slice(0, 8)}</option>)}</select></label>}
             {activeMarkets.length > 0 && (
@@ -452,13 +459,14 @@ function ChartsContent() {
                     <button
                       key={market.pairAddress}
                       type="button"
+                      aria-pressed={selectedMarket?.pairAddress === market.pairAddress}
                       onClick={() => setSelectedPair(market.pairAddress)}
                       className="flex min-h-11 w-full items-center justify-between gap-3 rounded-lg border border-white/8 bg-white/[0.025] px-3 py-2 text-left transition hover:border-cyan-300/25"
                     >
                       <span className="min-w-0 truncate text-xs font-semibold text-white/75">
                         {getPairDisplaySymbol(market.base.symbol, market.quote.symbol)}
                       </span>
-                      <span className="shrink-0 text-[11px] text-white/40">
+                      <span className="max-w-1/2 text-right text-[11px] text-white/65">
                         {getMarketQuoteLiquidity(market).toLocaleString(undefined, { maximumFractionDigits: 2 })} {market.quote.symbol}
                       </span>
                     </button>
@@ -473,7 +481,7 @@ function ChartsContent() {
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
                 placeholder="Search loaded ticker, token, pair, or address"
-                className="min-h-11 w-full rounded-lg border border-white/10 bg-white/5 py-2.5 pl-10 pr-3 text-sm text-white outline-none placeholder:text-white/30 focus:border-cyan-300/35"
+                className="min-h-11 w-full rounded-lg border border-white/10 bg-white/5 py-2.5 pl-10 pr-3 text-base text-white placeholder:text-white/55 focus:border-cyan-300/60"
               />
             </div>
             <div className="mb-4 flex flex-wrap gap-2">
@@ -498,8 +506,10 @@ function ChartsContent() {
               ))}
             </div>
 
-            <div className="mb-3 flex items-center justify-between text-xs text-white/40">
-              <span>{filteredMarkets.length} matches in {markets.length} loaded</span>
+            <div role="status" className="mb-3 flex flex-wrap items-center justify-between gap-2 text-xs text-white/65">
+              {countsReady && <span>{filteredMarkets.length} matches in {markets.length} loaded</span>}
+              {marketsUnavailable && <span className="text-amber-100">We couldn’t load market data. Try again shortly.</span>}
+              {countsReady && !loadingMarkets && markets.length < displayedCount && <span className="text-amber-100">Some pools could not be verified. Only loaded pools are shown.</span>}
               {loadingMarkets && (
                 <span className="inline-flex items-center gap-1">
                   <Loader2 size={12} className="animate-spin" />
@@ -517,6 +527,7 @@ function ChartsContent() {
                   <button
                     key={market.pairAddress}
                     type="button"
+                    aria-pressed={active}
                     onClick={() => setSelectedPair(market.pairAddress)}
                     className={`w-full rounded-lg border p-3 text-left transition ${
                       active
@@ -543,7 +554,7 @@ function ChartsContent() {
                 )
               })}
 
-              {!loadingMarkets && filteredMarkets.length === 0 && (
+              {countsReady && !loadingMarkets && filteredMarkets.length === 0 && (
                 <div className="rounded-lg border border-white/10 bg-white/[0.025] p-6 text-center text-sm text-white/40">
                   No matching LitVM pairs in the loaded newest-pair window.
                 </div>
@@ -585,7 +596,7 @@ function ChartsContent() {
                   <p className="text-xs uppercase tracking-[0.12em] text-cyan-200/65">Selected market</p>
                   <h2 className="mt-2 text-2xl font-semibold text-white">{pairTitle}</h2>
                   {selectedMarket && (
-                    <p className="mt-1 font-mono text-xs text-white/35">{selectedMarket.pairAddress}</p>
+                    <p className="mt-1 break-all font-mono text-xs text-white/65">{selectedMarket.pairAddress}</p>
                   )}
                 </div>
                 {selectedMarket && (
@@ -675,16 +686,7 @@ function ChartsContent() {
                 </div>
                 <button
                   type="button"
-                  onClick={() => {
-                    if (!selectedMarket) return
-                    setHistory([])
-                    setHistoryLoading(true)
-                    setHistoryError(null)
-                    fetchSyncHistory(selectedMarket)
-                      .then(setHistory)
-                      .catch(() => { setHistory([]); setHistoryError('We couldn’t load pool history. Try again shortly.') })
-                      .finally(() => setHistoryLoading(false))
-                  }}
+                  onClick={() => setHistoryRefresh((value) => value + 1)}
                   disabled={!selectedMarket || historyLoading}
                   className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-sm text-white/65 transition hover:border-white/20 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
                 >
@@ -694,8 +696,12 @@ function ChartsContent() {
               </div>
 
               <div ref={chartFrameRef} className="h-[360px] min-w-0">
-                {historyLoading ? (
-                  <div className="flex h-full items-center justify-center rounded-lg border border-white/8 bg-white/[0.025] text-sm text-white/35">
+                {!selectedMarket || historyError ? (
+                  <div role="status" className="flex h-full items-center justify-center rounded-lg border border-white/8 bg-white/[0.025] px-6 text-center text-sm text-white/65">
+                    {!selectedMarket ? 'Choose a loaded market to see reserve history.' : historyError}
+                  </div>
+                ) : historyLoading ? (
+                  <div role="status" className="flex h-full items-center justify-center rounded-lg border border-white/8 bg-white/[0.025] text-sm text-white/65">
                     Loading on-chain reserve updates...
                   </div>
                 ) : chartData.length >= 2 && chartSize.width > 0 && chartSize.height > 0 ? (
@@ -723,15 +729,10 @@ function ChartsContent() {
                   </AreaChart>
                 ) : (
                   <div className="flex h-full items-center justify-center rounded-lg border border-white/8 bg-white/[0.025] px-6 text-center text-sm text-white/35">
-                    No recent Sync history is available for this pair. The current reserve ratio remains shown above.
+                    This sample has fewer than two reserve updates. There isn’t enough data to draw a trend.
                   </div>
                 )}
               </div>
-              {historyError && (
-                <p className="mt-3 text-xs text-amber-300/80">
-                  On-chain history is temporarily unavailable: {historyError.slice(0, 140)}
-                </p>
-              )}
             </div>
 
             <div className="grid gap-4 md:grid-cols-2">

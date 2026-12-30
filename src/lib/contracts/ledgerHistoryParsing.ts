@@ -74,10 +74,11 @@ function normalizeExplorerLog(
   if (!Number.isSafeInteger(item.block_number) || (item.block_number as number) < 0) return null
   if (!Number.isSafeInteger(item.index) || (item.index as number) < 0) return null
   if (!isHex(item.data)) return null
-  if (!Array.isArray(item.topics)) return null
+  if (!Array.isArray(item.topics) || item.topics.length < 3 || item.topics.length > 4) return null
+  if (item.topics.length === 4 && item.topics[3] !== null) return null
 
-  const topics = item.topics.filter((topic): topic is Hex => isHash(topic))
-  if (!topics.length || topics[0].toLowerCase() !== expectedTopic.toLowerCase()) return null
+  const topics = item.topics.slice(0, 3)
+  if (!topics.every(isHash) || topics[0].toLowerCase() !== expectedTopic.toLowerCase()) return null
 
   return {
     address: returnedAddress as Address,

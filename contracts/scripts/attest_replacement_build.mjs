@@ -1,9 +1,12 @@
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import {
-  chmodSync,
+  closeSync,
   existsSync,
+  fchmodSync,
+  fsyncSync,
   lstatSync,
+  openSync,
   readdirSync,
   readFileSync,
   readlinkSync,
@@ -241,9 +244,6 @@ if (!configuredOutput || !isAbsolute(configuredOutput)) {
 const outputPath = resolve(configuredOutput);
 if (isInside(contractsRoot, outputPath)) {
   throw new Error("Build attestation is an external release artifact and must not be written into the checkout");
-}
-if (!existsSync(dirname(outputPath)) || existsSync(outputPath)) {
-  throw new Error("External attestation directory must exist and the output file must not already exist");
 }
 const outputDirectoryStat = lstatSync(dirname(outputPath));
 if (!outputDirectoryStat.isDirectory() || (outputDirectoryStat.mode & 0o022) !== 0) {
@@ -766,8 +766,24 @@ const attestation = {
 };
 
 const serialized = `${JSON.stringify(attestation, null, 2)}\n`;
-writeFileSync(outputPath, serialized, { encoding: "utf8", flag: "wx", mode: 0o444 });
-chmodSync(outputPath, 0o444);
+// Exclusive creation is authoritative even if the path appeared during the build.
+// Keep permission changes on the created inode rather than resolving its name again.
+let outputDescriptor;
+try {
+  outputDescriptor = openSync(outputPath, "wx", 0o444);
+} catch (error) {
+  if (error.code === "EEXIST") {
+    throw new Error("Refusing to overwrite an existing external build attestation", { cause: error });
+  }
+  throw error;
+}
+try {
+  writeFileSync(outputDescriptor, serialized, "utf8");
+  fchmodSync(outputDescriptor, 0o444);
+  fsyncSync(outputDescriptor);
+} finally {
+  closeSync(outputDescriptor);
+}
 console.log(`Wrote external read-only build attestation: ${outputPath}`);
 console.log(`Attestation SHA-256: ${sha256(serialized)}`);
 console.log(`Source commit: ${sourceCommit}`);

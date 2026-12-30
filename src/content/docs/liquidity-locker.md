@@ -1,38 +1,34 @@
 # Liquidity Locker
 
-The Liquidity Locker holds LP tokens until a selected unlock timestamp.
+**New deposits are paused.** Do not approve tokens for the locker. You can
+still verify existing records and withdraw eligible LP tokens on LitVM testnet.
 
-## Contract
+## Check a lock
 
-| Parameter | Value |
-|---|---|
-| Address | `0xEfE43FB51a3219B35Ffc30e508e14003752fc18f` |
-| Lock fee | `0.03 zkLTC` |
+1. Open [Verify a certificate](/locker/verify). No wallet connection is needed.
+2. Choose the locker from the original receipt and enter its numeric lock ID.
+   Different lockers can issue the same ID.
+3. Check the token, recorded amount, unlock time, withdrawal wallet, and status.
 
-## Create a lock
+The August 2026 locker at `0xEfE43FB51a3219B35Ffc30e508e14003752fc18f`
+records the requested amount. A token that charges a transfer fee may have
+delivered less. A certificate alone cannot confirm the available balance.
 
-1. Select the LP token and amount.
-2. Choose a future unlock date and the address that can withdraw.
-3. Approve the locker for the LP-token amount.
-4. Submit the lock transaction with the displayed fee.
+## Withdraw after maturity
 
-Each lock receives a numeric ID. Store the ID or use the Locker interface to
-find the associated record.
+Open [Find a lock](/locker?tab=my-locks) and connect the wallet named on the
+record. Confirm chain 4441, the original locker address, and the lock ID.
+Withdrawal calls `withdraw(lockId)` with zero native value. It requires no
+token approval. Network gas still applies.
 
-## Contract functions
+## Contract reference
 
 | Function | Description |
 |---|---|
-| `lockLiquidity(lpToken, amount, unlockTime, withdrawer)` | Transfers LP tokens into a new lock and returns its ID |
-| `getLock(lockId)` | Returns the token, amount, unlock time, withdrawer, and withdrawal state |
-| `locks(lockId)` | Reads a lock from the public mapping |
-| `lockCount()` | Returns the number of created locks |
-| `lockFee()` | Returns the current lock fee |
-| `withdraw(lockId)` | Releases a matured lock to its configured withdrawer |
+| `getLock(lockId)` | Returns the token, recorded amount, unlock time, withdrawal wallet and status |
+| `locks(lockId)` | Reads the record from the public mapping |
+| `lockCount()` | Returns the number of records |
+| `withdraw(lockId)` | Releases a matured lock to its designated wallet |
 
-`lockLiquidity` requires a positive amount, a future Unix timestamp, and a
-nonzero withdrawer address. `withdraw` succeeds only after the unlock time and
-can be called only by the configured withdrawer.
-
-The contract emits `LockCreated` when a lock is opened and `LockWithdrawn` when
-it is released.
+The original receipt contains the `LockCreated` event. A successful withdrawal
+emits `LockWithdrawn`.

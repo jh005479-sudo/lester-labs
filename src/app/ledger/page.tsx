@@ -32,7 +32,7 @@ export default function LedgerPage() {
     },
   })
 
-  const { data: minFee } = useReadContract({
+  const { data: minFee, isLoading: isFeeLoading } = useReadContract({
     address: LEDGER_ADDRESS,
     abi: LEDGER_ABI,
     functionName: 'MIN_FEE',
@@ -57,14 +57,17 @@ export default function LedgerPage() {
     ingestConfirmedTransaction,
   } = useLedgerFeed({
     address: LEDGER_ADDRESS,
-    initializationReady: ledgerConfigured && (messageCountValue !== undefined || isMessageCountError),
-    totalMessageCount: messageCountValue,
+    initializationReady: ledgerConfigured,
+    totalMessageCount: isMessageCountError ? undefined : messageCountValue,
     viewerAddress: connectedAddress,
   })
 
   const highestKnownIndex = messages[0]?.index !== undefined ? messages[0].index + 1n : 0n
-  const totalMessages = messageCountValue !== undefined && messageCountValue > highestKnownIndex ? messageCountValue : highestKnownIndex
-  const liveFee = minFeeValue
+  const totalMessages = !ledgerConfigured || isMessageCountError
+    ? 'Unavailable'
+    : messageCountValue === undefined
+      ? 'Loading…'
+      : (messageCountValue > highestKnownIndex ? messageCountValue : highestKnownIndex).toLocaleString()
 
   async function handleComposerConfirmed(txHash: Hex) {
     await ingestConfirmedTransaction(txHash)
@@ -72,7 +75,7 @@ export default function LedgerPage() {
   }
 
   return (
-    <main className="min-h-screen bg-[var(--background)] text-white">
+    <main aria-label="Ledger" className="min-h-screen bg-[var(--background)] text-white">
       <div className="pt-[120px] max-w-7xl mx-auto px-4 pb-20">
         <div className="mb-6 flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
           <div>
@@ -88,11 +91,11 @@ export default function LedgerPage() {
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:min-w-[560px]">
             <div className="analytics-card rounded-lg border border-white/10 bg-[var(--surface-1)] px-4 py-3">
               <p className="text-xs text-white/40 uppercase tracking-wider">Posting Fee</p>
-              <p className="text-sm font-semibold font-mono text-white mt-1">{liveFee === undefined ? 'Loading…' : `${formatLedgerFee(liveFee)} zkLTC`}</p>
+              <p role="status" className="mt-1 wrap-anywhere font-mono text-sm font-semibold text-white">{minFeeValue === undefined ? (isFeeLoading ? 'Loading…' : 'Unavailable') : `${formatLedgerFee(minFeeValue)} zkLTC`}</p>
             </div>
             <div className="analytics-card rounded-lg border border-white/10 bg-[var(--surface-1)] px-4 py-3">
               <p className="text-xs text-white/40 uppercase tracking-wider">Messages</p>
-              <p className="text-sm font-semibold font-mono text-white mt-1">{totalMessages.toLocaleString()}</p>
+              <p role="status" className="mt-1 wrap-anywhere font-mono text-sm font-semibold text-white">{totalMessages}</p>
             </div>
             <div className="analytics-card rounded-lg border border-white/10 bg-[var(--surface-1)] px-4 py-3">
               <p className="text-xs text-white/40 uppercase tracking-wider">Storage</p>
@@ -130,7 +133,7 @@ export default function LedgerPage() {
                 userPostCount={userPostCount}
               />
 
-              <div className="grid gap-6 xl:grid-cols-[minmax(0,420px),minmax(0,1fr)]">
+              <div className="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,420px)_minmax(0,1fr)]">
                 <MessageComposer
                   address={LEDGER_ADDRESS}
                   onConfirmed={handleComposerConfirmed}

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import { createHash } from 'node:crypto'
-import { lstatSync, readFileSync } from 'node:fs'
+import { readRegularFile } from './read-regular-file.mjs'
 import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { isDeepStrictEqual } from 'node:util'
@@ -256,11 +256,7 @@ export async function verifyPlatformActivityCutoverCandidate(
 
 export function readCutoverCandidateFile(candidatePath) {
   const resolvedPath = resolve(candidatePath)
-  const stat = lstatSync(resolvedPath)
-  if (!stat.isFile() || stat.isSymbolicLink() || stat.size < 2 || stat.size > MAX_CANDIDATE_BYTES) {
-    throw new Error('The cutover candidate must be a bounded regular JSON file, not a symlink.')
-  }
-  const source = readFileSync(resolvedPath, 'utf8')
+  const source = readRegularFile(resolvedPath, 'Cutover candidate', MAX_CANDIDATE_BYTES, { minimumBytes: 2 }).toString('utf8')
   return requirePlatformActivityCutoverCandidate(JSON.parse(source))
 }
 

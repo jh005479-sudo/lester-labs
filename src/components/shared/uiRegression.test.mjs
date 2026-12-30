@@ -13,7 +13,13 @@ describe('shared UI regression contracts', () => {
   it('tears down homepage observers and pointer listeners without injecting fonts', async () => {
     const page = await source('src/app/page.tsx')
 
-    assert.doesNotMatch(page, /fonts\.googleapis\.com/)
+    // Inspect complete hostnames, including protocol-relative font URLs.
+    const fontHosts = new Set(['fonts.googleapis.com', 'fonts.gstatic.com'])
+    for (const [literal] of page.matchAll(/(?:https?:)?\/\/[^\s"'`<>]+/gi)) {
+      const { hostname } = new URL(literal, 'https://www.lester-labs.com')
+      assert.equal(fontHosts.has(hostname), false, `Unexpected font host ${hostname}`)
+    }
+    assert.doesNotMatch(page, /createElement\(\s*['"]link['"]|<link\s/)
     assert.match(page, /revealObserver\.disconnect\(\)/)
     assert.match(page, /bgObserver\.disconnect\(\)/)
     assert.match(page, /removeEventListener\('mousemove'/)
@@ -25,7 +31,21 @@ describe('shared UI regression contracts', () => {
 
     assert.match(css, /:focus-visible/)
     assert.match(css, /prefers-reduced-motion:\s*reduce/)
-    assert.match(css, /\.scroll-hero-spacer\s*\{[^}]*84svh/s)
+    assert.match(css, /\.scroll-hero-fixed\s*\{[^}]*position:\s*relative !important/s)
+    assert.match(css, /\.scroll-hero-stats > div > div\s*\{[^}]*display:\s*grid/s)
+  })
+
+  it('keeps page landmarks, heading hierarchy, and readable control sizes in the shared contract', async () => {
+    const css = await source('src/app/globals.css')
+    const swap = await source('src/app/swap/page.tsx')
+    const governance = await source('src/app/governance/page.tsx')
+    const nextConfig = await source('next.config.ts')
+
+    assert.match(css, /\.tool-tab,.launchpad-tab-btn\{[^}]*min-height:44px/)
+    assert.match(swap, /<main[\s>]/)
+    assert.doesNotMatch(swap, /<h1 className="text-2xl font-semibold text-white">/)
+    assert.match(governance, /role="tablist"/)
+    assert.match(nextConfig, /poweredByHeader:\s*false/)
   })
 
   it('keeps the retired security, activity-disclosure, and scroll copy off the homepage', async () => {
@@ -108,6 +128,14 @@ describe('shared UI regression contracts', () => {
 
     assert.match(hook, /fetchLedgerHistoryPage/)
     assert.doesNotMatch(hook, /topics: \[LEDGER_MESSAGE_POSTED_TOPIC, null, indices\.map/)
+    assert.doesNotMatch(hook, /fromBlock: '0x1'|padAddressTopic|bufferHistoryUntilPageFilled/)
+    assert.equal(hook.match(/'eth_getLogs'/g)?.length, 1)
+    assert.match(hook, /getLedgerPollWindow\(lastPolledBlockRef\.current, latestBlock\)/)
+    assert.match(hook, /countViewerPosts\(messages, viewerAddress\)/)
+    assert.match(page, /initializationReady: ledgerConfigured,/)
+    assert.match(await source('src/components/ledger/LedgerStats.tsx'), /Your posts in loaded messages/)
+    assert.doesNotMatch(await source('src/components/ledger/MessageFeed.tsx'), /IntersectionObserver/)
+    assert.match(history, /readBoundedJson\(response, MAX_HISTORY_BYTES\)/)
     assert.match(history, /normalizeExplorerLedgerHistoryPage/)
     const parsing = await source('src/lib/contracts/ledgerHistoryParsing.ts')
     assert.match(parsing, /returnedAddress\.toLowerCase\(\) !== expectedAddress\.toLowerCase\(\)/)
@@ -124,7 +152,7 @@ describe('shared UI regression contracts', () => {
     const releasePolicy = JSON.parse(await source('src/config/frontendReleasePolicy.json'))
     assert.match(
       releasePolicy.criticalResponseHeaders['Content-Security-Policy'],
-      /connect-src[^;]*https:\/\/liteforge\.explorer\.caldera\.xyz/,
+      /connect-src[^;]*https:\/\/explorer\.testnet\.liteforge\.zeeve\.net/,
     )
   })
 

@@ -44,4 +44,17 @@ describe('normalizeLedgerHistoryPage', () => {
 
     assert.deepEqual(page, { logs: [], nextCursor: null })
   })
+
+  it('rejects topic gaps and caps even valid log lists to the requested page size', () => {
+    const { topics } = validItem()
+    const items = [
+      validItem({ topics: [topics[0], null, topics[1], topics[2]] }),
+      validItem({ topics: [...topics, null] }),
+      validItem({ topics: [topics[0], topics[1]] }),
+      validItem({ index: 6 }),
+      validItem({ index: 7 }),
+    ]
+    const page = normalizeExplorerLedgerHistoryPage({ items }, ledger, eventTopic, 4)
+    assert.deepEqual(page.logs.map((log) => log.logIndex), ['0x6'])
+  })
 })

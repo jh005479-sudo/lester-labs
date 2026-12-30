@@ -22,10 +22,16 @@ runtime on an existing private host with persistent storage, behind an HTTPS
 reverse proxy. An existing managed ingest service can instead implement the same
 small event schema and 30-day retention contract.
 
-Configure these server-only values in the approved hosting environment:
+Configure the following server-only values in the approved hosting environment.
 
-- `LESTER_METRICS_INGEST_URL`: the HTTPS `/events` endpoint; no query or credentials in the URL.
-- `LESTER_METRICS_INGEST_TOKEN`: a dedicated random secret, never committed.
+- Set `LESTER_METRICS_INGEST_URL` to the HTTPS `/events` endpoint without URL credentials, query or fragment.
+- Set `LESTER_METRICS_INGEST_TOKEN` to a dedicated random secret and keep it out of source control.
+- Leave `LESTER_METRICS_CLIENT_IP_HEADER` unset unless the trusted edge
+  overwrites the header on every request with a single client IP and clients
+  cannot reach the origin directly. Supported names are `cf-connecting-ip`,
+  `fly-client-ip` and `x-vercel-forwarded-for`. An unsupported setting or a
+  missing, malformed or multi-address value in the configured header disables
+  sharing for that request.
 
 The standalone service also requires `LESTER_METRICS_DIRECTORY`, an absolute
 private directory with mode `0700`, outside the app's public directory. It binds
@@ -39,8 +45,27 @@ privately and expire them within the same retention period.
 not browser IDs. It reports events, participating browsers and sessions by tool,
 completed sessions, and browsers active on multiple days in the last seven days.
 Records expire after 30 days; development events are excluded. The store caps at
-200,000 events and fails closed when full. Rate limits in the app are process
-local; configure a shared limit at the proxy for deployment.
+200,000 events and fails closed when full.
+
+## Application request limits
+
+Each application instance allows up to 300 forwarding attempts in a fixed
+60-second window, with limits of 30 per device and 60 per client IP when the
+trusted header is configured. Sink failures count toward these limits. The
+limiter keeps only keyed digests of device IDs and IP addresses in memory. The
+first request after expiry resets its counters and rotates the key. The app
+never sends the IP address to the usage store.
+
+Apply shared request limits at the proxy too. Counters reset on restart,
+different instances have separate budgets, and clients can change device IDs.
+Check that the proxy does not log the event body or authorization header.
+
+`POST /api/usage` accepts same-origin JSON up to 1,024 bytes. It returns 204
+on success, 400 for a bad or oversized payload, 403 for an origin mismatch,
+415 for an unsupported media type, or 429 with `Retry-After` in seconds when
+a budget is exhausted. A 503 indicates unavailable configuration or an ingest
+failure. Check the trusted header configuration and sink availability before
+attempting another request.
 
 When no sink is configured, the UI disables opt-in and the API returns
 unavailable. No usage event is silently represented as stored.

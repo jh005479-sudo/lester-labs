@@ -122,11 +122,27 @@ function writeJournal(
   manifest: Omit<ReplacementManifest, "verifiedAtBlock"> & { verifiedAtBlock?: number },
   flag: "w" | "wx" = "w",
 ): void {
-  fs.writeFileSync(filePath, `${JSON.stringify(manifest, null, 2)}\n`, {
-    encoding: "utf8",
-    flag,
-    mode: 0o600,
-  });
+  const serialized = `${JSON.stringify(manifest, null, 2)}\n`;
+  // Create once with exclusive access. Updates must open an existing private
+  // file without truncating it until the descriptor itself has been checked.
+  const create = flag === "wx" ? fs.constants.O_CREAT | fs.constants.O_EXCL : 0;
+  const descriptor = fs.openSync(
+    filePath,
+    fs.constants.O_WRONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK | create,
+    0o600,
+  );
+  try {
+    const stat = fs.fstatSync(descriptor);
+    if (!stat.isFile() || stat.nlink !== 1 || (stat.mode & 0o077) !== 0 ||
+        (typeof process.getuid === "function" && stat.uid !== process.getuid())) {
+      throw new Error("Deployment records must be private, singly linked regular files owned by the operator");
+    }
+    fs.ftruncateSync(descriptor, 0);
+    fs.writeFileSync(descriptor, serialized, "utf8");
+    fs.fsyncSync(descriptor);
+  } finally {
+    fs.closeSync(descriptor);
+  }
 }
 
 async function main(): Promise<void> {
@@ -334,11 +350,7 @@ async function main(): Promise<void> {
   await verifyReplacementManifest(manifest, ethers);
   requireSameBuild(build, verifyReplacementBuildAttestation(), "after keyed deployment");
   activeKeyedDeploymentBuild = undefined;
-  fs.writeFileSync(finalPath, `${JSON.stringify(manifest, null, 2)}\n`, {
-    encoding: "utf8",
-    flag: "wx",
-    mode: 0o600,
-  });
+  writeJournal(finalPath, manifest, "wx");
   fs.unlinkSync(partialPath);
 
   console.log("Replacement stack deployed and independently re-simulated from local constructor bytecode.");

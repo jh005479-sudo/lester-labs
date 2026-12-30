@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { readRegularFile } from "./read-regular-file.mjs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -106,11 +106,15 @@ function scanText(source, contents) {
 
 for (const relativePath of candidateFiles) {
   const absolutePath = join(repositoryRoot, relativePath);
-  if (!existsSync(absolutePath)) continue;
-  if (statSync(absolutePath).size > maximumFileSize) continue;
-
-  const contents = readFileSync(absolutePath);
-  if (contents.subarray(0, 8192).includes(0)) continue;
+  let contents;
+  try {
+    contents = readRegularFile(absolutePath, relativePath, maximumFileSize, { skipOversized: true });
+  } catch (error) {
+    // A tracked file may have been deleted from the current working tree.
+    if (error.code === "ENOENT") continue;
+    throw error;
+  }
+  if (contents === null || contents.subarray(0, 8192).includes(0)) continue;
 
   scannedFiles += 1;
   scanText(relativePath, contents);

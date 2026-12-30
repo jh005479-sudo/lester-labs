@@ -1,5 +1,6 @@
 import {
   APPROVED_PUBLIC_REPLACEMENT_PACKAGE,
+  LOCKER_DEPOSITS_PAUSED,
   POST_COMPROMISE_GOVERNANCE_ACTIVE,
   POST_COMPROMISE_REPLACEMENTS_ACTIVE,
   PUBLIC_TESTNET_REPLACEMENT_ACTIVE,
@@ -190,7 +191,7 @@ const APPROVED_PUBLIC_TESTNET_STATUS: PublicReleaseStatus = Object.freeze({
   tone: 'success',
   banner: 'Lester Labs DeFi suite live on LitVM LiteForge testnet · chain 4441.',
   footer: 'A LitVM native DeFi suite, live on testnet.',
-  metadataDescription: 'Create, launch, distribute, vest, lock, swap, and explore assets with Lester Labs on LitVM testnet.',
+  metadataDescription: 'Create, launch, distribute, vest, swap, and explore assets with Lester Labs on LitVM testnet.',
   openGraphDescription: 'A LitVM native DeFi suite for tokens, swaps, liquidity, launches, distributions, and on-chain tools.',
   twitterDescription: 'Lester Labs is a LitVM native DeFi suite, live on testnet.',
   structuredDataDescription: 'A LitVM native DeFi suite for creating, trading, launching, distributing, and managing testnet assets.',
@@ -198,7 +199,7 @@ const APPROVED_PUBLIC_TESTNET_STATUS: PublicReleaseStatus = Object.freeze({
     heroTagline: 'Live on Testnet',
     heroHeading: 'Replacement testnet stack active.',
     heroDetail: 'Writes target the source-pinned immutable replacement contracts on LitVM chain 4441. The controller is permanently frozen; the disclosed treasury can receive only valueless test assets.',
-    suiteSummary: 'Mint, launch, lock, airdrop, vest, swap and more, exclusively on LitVM',
+    suiteSummary: 'Mint, launch, airdrop, vest, swap and review locks on LitVM',
     gettingStarted: 'Confirm LitVM chain 4441, review the exact contract target and transaction preview, and use only disposable testnet wallets and valueless test assets.',
     trustLabel: 'An independent testnet project publishing exact source, deployment, runtime, cutover, and served-build evidence for public review.',
     ctaDetail: 'Verify chain 4441, the source-pinned target, function, recipient, and value before connecting a disposable testnet wallet.',
@@ -284,3 +285,5 @@ export const PUBLIC_RELEASE_STATUS = getPublicReleaseStatus({
   approvedPackagePresent: Boolean(APPROVED_PUBLIC_REPLACEMENT_PACKAGE),
   publicTestnetRelease: PUBLIC_TESTNET_REPLACEMENT_ACTIVE,
 })
+
+export const LOCKER_CREATION_AVAILABLE = PUBLIC_RELEASE_STATUS.ordinaryWritesEnabled && !LOCKER_DEPOSITS_PAUSED

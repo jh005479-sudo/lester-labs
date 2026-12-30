@@ -14,7 +14,7 @@ import {
   Vote,
   Wallet,
 } from 'lucide-react'
-import { PUBLIC_RELEASE_STATUS } from './publicReleaseStatus.ts'
+import { LOCKER_CREATION_AVAILABLE, PUBLIC_RELEASE_STATUS } from './publicReleaseStatus.ts'
 import { POST_COMPROMISE_GOVERNANCE_ACTIVE } from '../config/contracts.ts'
 
 export type AppIntent = 'Create' | 'Trade' | 'Protect' | 'Govern' | 'Observe'
@@ -54,7 +54,7 @@ export const appGroups: { intent: AppIntent; summary: string; apps: LesterApp[] 
     intent: 'Protect',
     summary: 'Plan how tokens unlock.',
     apps: [
-      { href: '/locker', label: 'Lockup', description: replacementWritesActive ? 'Create and manage liquidity locks.' : 'New locks disabled; matured withdrawals.', accent: '#2DCE89', icon: LockKeyhole },
+      { href: '/locker', label: 'Lockup', description: LOCKER_CREATION_AVAILABLE ? 'Create and manage liquidity locks.' : 'Verify locks and withdraw after maturity.', accent: '#2DCE89', icon: LockKeyhole },
       { href: '/vesting', label: 'Vester', description: replacementWritesActive ? 'Schedule releases and claim tokens.' : 'New schedules disabled; vested releases.', accent: '#F5A623', icon: ShieldCheck },
     ],
   },
@@ -92,7 +92,7 @@ export const launchFlow: {
   { key: 'minter', href: '/launch', label: 'Minter', verb: replacementWritesActive ? 'Create token' : 'Review status', description: replacementWritesActive ? 'Create your token.' : 'Creation remains disabled.', icon: Sparkles, accent: '#6B4FFF' },
   { key: 'launchpad', href: '/launchpad', label: 'Launchpad', verb: replacementWritesActive ? 'Launch or recover' : 'Recover ILO', description: replacementWritesActive ? 'Launch and manage token sales.' : 'Historical recovery only.', icon: Rocket, accent: '#5E6AD2' },
   { key: 'pool', href: '/pool', label: 'Pool', verb: 'Inspect LP', description: replacementWritesActive ? 'Add or remove liquidity.' : 'New liquidity is disabled.', icon: Droplets, accent: '#E44FB5' },
-  { key: 'locker', href: '/locker', label: 'Lockup', verb: replacementWritesActive ? 'Lock liquidity' : 'Review locks', description: 'Manage token unlocks.', icon: LockKeyhole, accent: '#2DCE89' },
+  { key: 'locker', href: '/locker', label: 'Lockup', verb: LOCKER_CREATION_AVAILABLE ? 'Lock liquidity' : 'Review locks', description: 'Manage token unlocks.', icon: LockKeyhole, accent: '#2DCE89' },
   { key: 'analytics', href: '/analytics', label: 'Analytics', verb: 'Explore activity', description: 'Bounded observations only.', icon: BarChart3, accent: '#2DCE89' },
   { key: 'ledger', href: '/ledger', label: 'Ledger', verb: replacementWritesActive ? 'Post or read' : 'Read history', description: replacementWritesActive ? 'Post and read on-chain messages.' : 'Paid posting is disabled.', icon: MessageSquareText, accent: '#F5A623' },
 ]
