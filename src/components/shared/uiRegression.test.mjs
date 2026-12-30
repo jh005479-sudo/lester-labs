@@ -13,7 +13,13 @@ describe('shared UI regression contracts', () => {
   it('tears down homepage observers and pointer listeners without injecting fonts', async () => {
     const page = await source('src/app/page.tsx')
 
-    assert.equal(page.includes('fonts.googleapis.com'), false)
+    // Inspect complete hostnames, including protocol-relative font URLs.
+    const fontHosts = new Set(['fonts.googleapis.com', 'fonts.gstatic.com'])
+    for (const [literal] of page.matchAll(/(?:https?:)?\/\/[^\s"'`<>]+/gi)) {
+      const { hostname } = new URL(literal, 'https://www.lester-labs.com')
+      assert.equal(fontHosts.has(hostname), false, `Unexpected font host ${hostname}`)
+    }
+    assert.doesNotMatch(page, /createElement\(\s*['"]link['"]|<link\s/)
     assert.match(page, /revealObserver\.disconnect\(\)/)
     assert.match(page, /bgObserver\.disconnect\(\)/)
     assert.match(page, /removeEventListener\('mousemove'/)

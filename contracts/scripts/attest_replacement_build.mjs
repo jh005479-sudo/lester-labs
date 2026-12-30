@@ -245,9 +245,6 @@ const outputPath = resolve(configuredOutput);
 if (isInside(contractsRoot, outputPath)) {
   throw new Error("Build attestation is an external release artifact and must not be written into the checkout");
 }
-if (!existsSync(dirname(outputPath)) || existsSync(outputPath)) {
-  throw new Error("External attestation directory must exist and the output file must not already exist");
-}
 const outputDirectoryStat = lstatSync(dirname(outputPath));
 if (!outputDirectoryStat.isDirectory() || (outputDirectoryStat.mode & 0o022) !== 0) {
   throw new Error("External attestation directory must be a real directory with no group/other write access");
@@ -771,7 +768,15 @@ const attestation = {
 const serialized = `${JSON.stringify(attestation, null, 2)}\n`;
 // Exclusive creation is authoritative even if the path appeared during the build.
 // Keep permission changes on the created inode rather than resolving its name again.
-const outputDescriptor = openSync(outputPath, "wx", 0o444);
+let outputDescriptor;
+try {
+  outputDescriptor = openSync(outputPath, "wx", 0o444);
+} catch (error) {
+  if (error.code === "EEXIST") {
+    throw new Error("Refusing to overwrite an existing external build attestation", { cause: error });
+  }
+  throw error;
+}
 try {
   writeFileSync(outputDescriptor, serialized, "utf8");
   fchmodSync(outputDescriptor, 0o444);
