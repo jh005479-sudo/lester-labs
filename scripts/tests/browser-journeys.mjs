@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { PLATFORM_ACTIVITY_BASELINE as baseline } from '../../src/config/platformActivitySnapshot.ts'
 import { LEDGER_ADDRESS } from '../../src/config/contracts.ts'
-import { encodeAbiParameters, keccak256, toHex } from 'viem'
+import { encodeAbiParameters, keccak256, toFunctionSelector, toHex } from 'viem'
 import { spawn } from 'node:child_process'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -23,6 +23,15 @@ const requests = new Map()
 let sessionId
 let connectionError
 let serveZeroFactoryFee = false
+let serveProject = false
+const projectReads = new Set()
+const projectCalls = new Map([
+  ['name()', 'string', ''],
+  ['symbol()', 'string', 'QA'],
+  ['decimals()', 'uint8', 6],
+  ['totalSupply()', 'uint256', 12345678n],
+  ['getPair(address,address)', 'address', '0x0000000000000000000000000000000000000000'],
+].map(([signature, type, value]) => [toFunctionSelector(signature), encodeAbiParameters([{ type }], [value])]))
 let serveLedgerIndex = false
 const ledgerPages = []
 const failConnection = error => {
@@ -67,7 +76,7 @@ try {
           body: Buffer.from(JSON.stringify(payload)).toString('base64') }, message.sessionId)
         return
       }
-      if (serveZeroFactoryFee && url.origin === 'https://rpc.testnet.liteforge.zeeve.net') {
+      if ((serveZeroFactoryFee || serveProject) && url.origin === 'https://rpc.testnet.liteforge.zeeve.net') {
         const request = message.params.request
         const cors = [
           { name: 'Access-Control-Allow-Origin', value: base.origin },
@@ -79,8 +88,19 @@ try {
           return
         }
         const rpc = request.postData && JSON.parse(request.postData)
-        if (rpc?.method === 'eth_call' && rpc.params?.[0]?.data === '0xdce0b4e4') {
-          const result = { jsonrpc: '2.0', id: rpc.id, result: '0x' + '0'.repeat(64) }
+        let reply
+        if (serveProject && rpc?.method === 'eth_blockNumber') reply = '0x1234'
+        if (serveProject && rpc?.method === 'eth_call') {
+          const selector = rpc.params?.[0]?.data?.slice(0, 10)
+          reply = projectCalls.get(selector)
+          if (reply) {
+            assert.equal(rpc.params[1], '0x1234', 'project reads must all use the same block')
+            projectReads.add(selector)
+          }
+        }
+        if (serveZeroFactoryFee && rpc?.method === 'eth_call' && rpc.params?.[0]?.data === '0xdce0b4e4') reply = '0x' + '0'.repeat(64)
+        if (reply) {
+          const result = { jsonrpc: '2.0', id: rpc.id, result: reply }
           await send('Fetch.fulfillRequest', { requestId: message.params.requestId, responseCode: 200,
             responseHeaders: [...cors, { name: 'Content-Type', value: 'application/json' }],
             body: Buffer.from(JSON.stringify(result)).toString('base64') }, message.sessionId)
@@ -174,6 +194,18 @@ try {
   await waitFor('Array.from(document.querySelectorAll("[role=alert]")).some(el=>el.textContent.includes("address")) || document.querySelector("main input").validity.patternMismatch')
   await noOverflow()
   console.log('PASS projects rejects invalid addresses')
+  const projectPath = '/projects/0xa5111cedc04554676dbcca39f2268070008c7a8a'
+  await navigate(projectPath, 'Launch progress')
+  await waitFor('document.querySelector("main [role=alert]")?.textContent.includes("token details")')
+  assert.equal(await evaluate('document.querySelector("main h1").textContent.trim().length > 0'), true)
+  serveProject = true
+  await evaluate('document.querySelector("main [role=alert] button").click()')
+  await waitFor('document.querySelector("main").innerText.includes("12.345678 total supply")')
+  assert.equal(await evaluate('document.querySelector("main h1").textContent.trim().length > 0'), true)
+  assert.equal(await evaluate('document.querySelector("main").innerText.includes("No zkLTC pool found")'), true)
+  assert.equal(projectReads.size, projectCalls.size)
+  serveProject = false
+  console.log('PASS project details recover after an offline load with an unnamed token and one pinned block')
   await navigate('/setup?next=/vesting', 'Ready for your first transaction?')
   await waitFor('document.querySelector("main a.workspace-button[href=\\"/vesting\\"]") !== null')
   await navigate('/setup?next=/unknown', 'Ready for your first transaction?')
